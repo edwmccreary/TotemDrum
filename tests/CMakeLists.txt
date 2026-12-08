@@ -1,0 +1,11 @@
+add_executable(totem_tests
+    test_main.cpp
+    test_clock.cpp
+    test_engine.cpp
+    test_sample_bank.cpp
+    test_spsc_queue.cpp)
+target_link_libraries(totem_tests PRIVATE totem::engine doctest::doctest)
+target_compile_definitions(totem_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
+totem_configure_target(totem_tests)
+
+add_test(NAME totem_tests COMMAND totem_tests)
