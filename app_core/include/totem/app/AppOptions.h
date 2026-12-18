@@ -24,7 +24,7 @@ bool parseAppOptions(int argc, char** argv, AppOptions& options, std::string& er
 void printAppOptionsHelp(const char* programName);
 void printDevices();
 
-// Loads up to 16 WAVs from options.kitFolder (sorted by name) or, without a folder, the demo kit.
-void loadKit(DrumMachine& machine, const AppOptions& options, int sampleRate);
+// Loads up to 8 WAVs (sorted by name) from options.kitFolder, or the default kit if not given.
+void loadKit(DrumMachine& machine, const AppOptions& options);
 
 } // namespace totem::app

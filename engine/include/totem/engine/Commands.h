@@ -8,33 +8,50 @@
 namespace totem {
 
 struct Sample;
+struct CompiledSong;
+class SynthProgram;
 
 // Messages sent *to* the audio thread. Plain data so they can travel through an SpscQueue.
 enum class CommandType : std::uint8_t {
     NoteOn,       // pad, value = velocity 0..1
     NoteOff,      // pad
     PadPressure,  // pad, value = pressure 0..1 (continuous, from the pressure-sensitive pad)
+    PadControl,   // pad, control = one of kPadControls, value 0..1 (see Instrument.h)
+    PadRepeat,      // pad, value = ticks between repeats while the pad is held, 0 = off
+    PadFreePlay,    // pad, value: 1 = the pad ignores the sequencer and isn't recorded
     AssignSample, // pad, sample (may be nullptr to clear)
+    SetPadProgram, // pad, program: play this instead of the sample (nullptr = the sample again)
     SetPadParam,  // pad, param, value
     SetTempo,     // value = BPM (internal clock)
     SetClockSource,
-    TransportStart,
-    TransportStop,
-    TransportContinue,
+    SetSong,      // song (the audio thread plays it from now on; the sender retires the old one)
+
+    // Transport (see Engine for the exact rules)
+    Play,            // start the playhead from the beginning
+    TogglePause,     // pause / resume from the current position
+    ToggleRecording, // arm/disarm (stopped) or punch in/out (playing)
+    SetMetronome,    // value: 1 = click during normal playback too (always clicks when recording)
+    SetMetronomeLevel, // value: linear gain
+
     MidiClockTick, // timestampNs = host time the 0xF8 byte arrived
     MidiStart,
     MidiStop,
     MidiContinue,
-    AllNotesOff,
+
+    StopAllSounds, // quick fade-out of every voice
+    AllNotesOff,   // immediate cut of every voice
 };
 
 struct Command {
     CommandType type{};
     std::uint8_t pad = 0;
+    std::uint8_t control = 0;
     PadParam param{};
     ClockSource clockSource{};
     float value = 0.0f;
     const Sample* sample = nullptr;
+    CompiledSong* song = nullptr;
+    SynthProgram* program = nullptr;
     std::int64_t timestampNs = 0;
 };
 
@@ -61,6 +78,23 @@ inline Command padPressure(int pad, float pressure) {
     c.value = pressure;
     return c;
 }
+inline Command padValue(CommandType type, int pad, float value) {
+    Command c = make(type);
+    c.pad = static_cast<std::uint8_t>(pad);
+    c.value = value;
+    return c;
+}
+inline Command padControl(int pad, int control, float value) {
+    Command c = padValue(CommandType::PadControl, pad, value);
+    c.control = static_cast<std::uint8_t>(control);
+    return c;
+}
+inline Command setPadProgram(int pad, SynthProgram* program) {
+    Command c = make(CommandType::SetPadProgram);
+    c.pad = static_cast<std::uint8_t>(pad);
+    c.program = program;
+    return c;
+}
 inline Command assignSample(int pad, const Sample* sample) {
     Command c = make(CommandType::AssignSample);
     c.pad = static_cast<std::uint8_t>(pad);
@@ -84,6 +118,11 @@ inline Command setClockSource(ClockSource source) {
     c.clockSource = source;
     return c;
 }
+inline Command setSong(CompiledSong* song) {
+    Command c = make(CommandType::SetSong);
+    c.song = song;
+    return c;
+}
 inline Command midiClockTick(std::int64_t timestampNs) {
     Command c = make(CommandType::MidiClockTick);
     c.timestampNs = timestampNs;
@@ -93,18 +132,29 @@ inline Command midiClockTick(std::int64_t timestampNs) {
 
 // Messages sent *from* the audio thread back to the control thread.
 enum class EventType : std::uint8_t {
-    PadTriggered,     // pad, value = velocity
-    Beat,             // position = beat number since transport start
-    TransportStarted,
-    TransportStopped,
-    TempoChanged,     // value = BPM
+    PadTriggered,          // pad, value = velocity
+    Beat,                  // position = beat number since the start of the sequence
+    CountInBeat,           // position = count-in beat 0..beatsPerBar-1
+    TransportStateChanged, // value = TransportState
+    RecordingChanged,      // value = 1 recording/armed, 0 off
+    TempoChanged,          // value = BPM
+
+    // Live playing to record into the song (the control thread writes it; see TakeRecorder).
+    // id = sequence id, position = tick in that sequence, reverse = it was playing backwards.
+    RecordNoteOn,   // pad, value = velocity
+    RecordNoteOff,  // pad (sent for every recorded note-on, at the latest when the playhead stops)
+    RecordPressure, // pad, value = pressure
+    RecordControl,  // pad, control, value as for CommandType::PadControl
 };
 
 struct EngineEvent {
     EventType type{};
     std::uint8_t pad = 0;
+    std::uint8_t control = 0;
     float value = 0.0f;
     std::int64_t position = 0;
+    std::uint32_t id = 0;
+    bool reverse = false;
 };
 
 } // namespace totem

@@ -1,0 +1,461 @@
+// Note repeat, side-to-side release control, pad modes and the default kit.
+
+#include "totem/app/AppOptions.h"
+#include "totem/app/ControlIds.h"
+#include "totem/app/DrumMachine.h"
+#include "totem/app/NoteRepeat.h"
+#include "totem/app/TakeRecorder.h"
+#include "totem/engine/CompiledSong.h"
+#include "totem/engine/Engine.h"
+#include "totem/engine/SampleLoader.h"
+#include "totem/engine/synth/SynthProgram.h"
+#include "totem/hal/SimControlSurface.h"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace totem;
+
+namespace {
+
+// 120 BPM at 48 kHz: one tick = 250 frames, 1/8 = 12000, 1/16 = 6000, 1/32 = 3000.
+// One block is one tick, so block numbers are ticks.
+constexpr int kBlock = 250;
+
+struct Rig {
+    Engine engine;
+    std::shared_ptr<Sample> click = makeSample("click", 48000, 1, 1); // a single 1
+    std::shared_ptr<Sample> longSound = makeSample("long", 48000, 1, 480000);
+    std::vector<float> l = std::vector<float>(kBlock), r = std::vector<float>(kBlock);
+    std::vector<std::int64_t> hits; // frames where something sounded
+    std::vector<EngineEvent> events;
+    std::int64_t frame = 0;
+    std::unique_ptr<CompiledSong> song;
+
+    Rig() {
+        click->data[0] = 1.0f;
+        std::fill(longSound->data.begin(), longSound->data.end(), 1.0f);
+        engine.prepare(48000.0);
+        send(cmd::setTempo(120.0));
+        send(cmd::assignSample(0, click.get()));
+        send(cmd::assignSample(1, click.get()));
+        send(cmd::assignSample(2, longSound.get()));
+    }
+    void send(const Command& c) { REQUIRE(engine.pushCommand(CommandSource::Control, c)); }
+    void render(int blocks = 1) {
+        for (int b = 0; b < blocks; ++b) {
+            engine.process(l.data(), r.data(), kBlock);
+            for (int i = 0; i < kBlock; ++i)
+                if (l[static_cast<std::size_t>(i)] != 0.0f)
+                    hits.push_back(frame + i);
+            frame += kBlock;
+            EngineEvent e;
+            while (engine.popEvent(e))
+                events.push_back(e);
+        }
+    }
+    void setSong(const Song& s) {
+        auto next = compileSong(s, song.get());
+        send(cmd::setSong(next.get()));
+        render();
+        song = std::move(next);
+    }
+    void hold(int pad, int repeatTicks) {
+        send(cmd::noteOn(pad, 1.0f));
+        send(cmd::padValue(CommandType::PadRepeat, pad, static_cast<float>(repeatTicks)));
+    }
+    float level() const { return l.back(); }
+};
+
+using Frames = std::vector<std::int64_t>;
+
+} // namespace
+
+TEST_CASE("Strip regions: 1/8 at the bottom, 1/16 in the middle, 1/32 at the top") {
+    using namespace app;
+    CHECK(repeatTicksAt(0.0f, 0) == 48);
+    CHECK(repeatTicksAt(0.5f, 0) == 24);
+    CHECK(repeatTicksAt(1.0f, 0) == 12);
+    // A finger resting on a border stays in the region it came from.
+    CHECK(repeatTicksAt(0.34f, kRepeatEighth) == kRepeatEighth);
+    CHECK(repeatTicksAt(0.33f, kRepeatSixteenth) == kRepeatSixteenth);
+    CHECK(repeatTicksAt(0.36f, kRepeatEighth) == kRepeatSixteenth);
+    CHECK(repeatTicksAt(0.66f, kRepeatThirtySecond) == kRepeatThirtySecond);
+    CHECK(repeatTicksAt(0.67f, kRepeatSixteenth) == kRepeatSixteenth);
+    CHECK(repeatTicksAt(1.0f, kRepeatEighth) == kRepeatThirtySecond);
+}
+
+TEST_CASE("Repeat, stopped: the first pad sets the timing and a second one lines up") {
+    Rig rig;
+    rig.render(7);
+    rig.hold(0, 24);
+    const std::int64_t start = rig.frame;
+    rig.render(50);
+    CHECK(rig.hits == Frames{start, start + 6000, start + 12000});
+
+    rig.hits.clear();
+    rig.hold(1, 24); // struck at tick 50: at once, then on the first pad's grid
+    rig.render(30);
+    CHECK(rig.hits == Frames{start + 50 * 250, start + 72 * 250});
+
+    rig.send(cmd::noteOff(0));
+    rig.send(cmd::noteOff(1));
+    rig.hits.clear();
+    rig.render(100);
+    CHECK(rig.hits.empty());
+}
+
+TEST_CASE("Repeat, playing: the strike is immediate and the repeats are on the beat") {
+    Rig rig;
+    rig.send(cmd::make(CommandType::Play));
+    const std::int64_t start = rig.frame;
+    rig.render(5);
+    rig.hold(0, 12);
+    rig.render(34); // up to tick 39
+    CHECK(rig.hits == Frames{start + 5 * 250, start + 12 * 250, start + 24 * 250, start + 36 * 250});
+
+    // The finger slides down to 1/8 notes.
+    rig.hits.clear();
+    rig.send(cmd::padValue(CommandType::PadRepeat, 0, 48.0f));
+    rig.render(70);
+    CHECK(rig.hits == Frames{start + 48 * 250, start + 96 * 250});
+
+    // No finger on the strip: no repeats, although the pad is still held.
+    rig.hits.clear();
+    rig.send(cmd::padValue(CommandType::PadRepeat, 0, 0.0f));
+    rig.render(100);
+    CHECK(rig.hits.empty());
+}
+
+TEST_CASE("Repeat: a strike just before the beat doesn't sound twice") {
+    Rig rig;
+    rig.send(cmd::make(CommandType::Play));
+    const std::int64_t start = rig.frame;
+    rig.render(22);
+    rig.hold(0, 24);
+    rig.render(30);
+    CHECK(rig.hits == Frames{start + 22 * 250, start + 48 * 250});
+}
+
+TEST_CASE("Repeats are recorded exactly on the grid and play back once") {
+    Rig rig;
+    Song song = Song::makeDefault();
+    rig.setSong(song);
+    rig.send(cmd::make(CommandType::Play));
+    rig.send(cmd::make(CommandType::ToggleRecording));
+    rig.render(10);
+    rig.hold(0, 24);
+    rig.render(50);
+    rig.send(cmd::noteOff(0));
+    rig.render();
+
+    app::TakeRecorder recorder;
+    for (const EngineEvent& e : rig.events)
+        recorder.apply(song, e);
+    const Track* track = song.sequences[0].findTrack(0, 0);
+    REQUIRE(track != nullptr);
+    std::vector<std::pair<std::int64_t, float>> gate;
+    for (const Point& p : track->find(ChannelKind::Gate)->points)
+        gate.emplace_back(p.tick, p.value);
+    CHECK(gate == std::vector<std::pair<std::int64_t, float>>{{10, 1.0f}, {24, 1.0f}, {48, 1.0f}, {60, 0.0f}});
+    CHECK(track->channels.size() == 4); // the release time wasn't changed, so it has no channel
+
+    rig.send(cmd::make(CommandType::ToggleRecording));
+    rig.setSong(song);
+    rig.send(cmd::make(CommandType::Play));
+    rig.hits.clear();
+    const std::int64_t start = rig.frame;
+    rig.render(100);
+    CHECK(std::count(rig.hits.begin(), rig.hits.end(), start + 24 * 250) == 1);
+    CHECK(std::count(rig.hits.begin(), rig.hits.end(), start + 48 * 250) == 1);
+}
+
+TEST_CASE("Side to side: right rings out, left dampens") {
+    auto levelAfter = [](float value, int ticksHeld, int ticksReleased) {
+        Rig rig;
+        rig.send(cmd::padControl(2, kReleaseTimeControl, value));
+        rig.send(cmd::noteOn(2, 1.0f));
+        rig.render(ticksHeld);
+        if (ticksReleased > 0) {
+            rig.send(cmd::noteOff(2));
+            rig.send(cmd::padControl(2, kReleaseTimeControl, 0.5f)); // the spring
+            rig.render(ticksReleased);
+        }
+        return rig.level() / 0.70710678f;
+    };
+    // Held: only damping changes anything.
+    CHECK(levelAfter(0.5f, 100, 0) == doctest::Approx(1.0));
+    CHECK(levelAfter(1.0f, 100, 0) == doctest::Approx(1.0));
+    CHECK(levelAfter(0.0f, 10, 0) == 0.0f);
+    // Let go: the pad's own 600 ms release is 115.2 ticks.
+    CHECK(levelAfter(0.5f, 1, 57) == doctest::Approx(0.505).epsilon(0.02));
+    CHECK(levelAfter(0.75f, 1, 57) == doctest::Approx(0.753).epsilon(0.02)); // twice as long
+    CHECK(levelAfter(1.0f, 1, 500) == doctest::Approx(1.0));
+    CHECK(levelAfter(0.5f, 1, 130) == 0.0f);
+}
+
+TEST_CASE("Side to side: moving left dampens notes that are already ringing") {
+    Rig rig;
+    rig.send(cmd::padControl(2, kReleaseTimeControl, 1.0f));
+    rig.send(cmd::noteOn(2, 1.0f));
+    rig.render();
+    rig.send(cmd::noteOff(2));
+    rig.render(50);
+    CHECK(rig.engine.activeVoiceCount() == 1);
+    rig.send(cmd::padControl(2, kReleaseTimeControl, 0.0f));
+    rig.render(10);
+    CHECK(rig.engine.activeVoiceCount() == 0);
+}
+
+TEST_CASE("The release time is recorded and played back") {
+    Rig rig;
+    Song song = Song::makeDefault();
+    rig.setSong(song);
+    rig.send(cmd::make(CommandType::Play));
+    rig.send(cmd::make(CommandType::ToggleRecording));
+    rig.render(10);
+    rig.send(cmd::padControl(2, kReleaseTimeControl, 1.0f)); // ring out
+    rig.send(cmd::noteOn(2, 1.0f));
+    rig.render(10);
+    rig.send(cmd::noteOff(2));
+    rig.send(cmd::padControl(2, kReleaseTimeControl, 0.5f));
+    rig.render();
+    app::TakeRecorder recorder;
+    for (const EngineEvent& e : rig.events)
+        recorder.apply(song, e);
+
+    rig.send(cmd::make(CommandType::AllNotesOff));
+    rig.setSong(song);
+    rig.send(cmd::make(CommandType::Play));
+    rig.render(300); // long after the pad's own release would have ended
+    CHECK(rig.level() == doctest::Approx(0.70710678f));
+}
+
+TEST_CASE("Free play: the pad ignores the sequencer and isn't recorded") {
+    Rig rig;
+    Song song = Song::makeDefault();
+    for (int pad : {0, 1})
+        song.laneTrack(song.sequences[0], 0, pad).find(ChannelKind::Gate)->points = {{20, 1.0f}, {24, 0.0f}};
+    rig.setSong(song);
+    rig.send(cmd::padValue(CommandType::PadFreePlay, 0, 1.0f));
+    rig.send(cmd::make(CommandType::Play));
+    rig.send(cmd::make(CommandType::ToggleRecording));
+    rig.render(10);
+    rig.send(cmd::noteOn(0, 1.0f)); // sounds
+    rig.render(20);
+
+    std::vector<int> played;
+    int recorded = 0;
+    for (const EngineEvent& e : rig.events) {
+        if (e.type == EventType::PadTriggered)
+            played.push_back(e.pad);
+        recorded += e.type == EventType::RecordNoteOn;
+    }
+    CHECK(played == std::vector<int>{0, 1}); // pad 1 by hand, then pad 2 by the sequencer
+    CHECK(recorded == 0);
+}
+
+TEST_CASE("Free play: switching over releases the note the sequencer is holding") {
+    Rig rig;
+    Song song = Song::makeDefault();
+    song.laneTrack(song.sequences[0], 0, 2).find(ChannelKind::Gate)->points = {{0, 1.0f}, {1000, 0.0f}};
+    rig.setSong(song);
+    rig.send(cmd::make(CommandType::Play));
+    rig.render(10);
+    CHECK(rig.engine.activeVoiceCount() == 1);
+    rig.send(cmd::padValue(CommandType::PadFreePlay, 2, 1.0f));
+    rig.render(130);
+    CHECK(rig.engine.activeVoiceCount() == 0);
+}
+
+TEST_CASE("Drum machine: pad buttons toggle the mode, and the newest finger sets the repeat") {
+    hal::SimControlSurface surface;
+    app::DrumMachine machine(surface);
+    const auto& pad = machine.touchPad(3);
+    const auto button = static_cast<std::uint16_t>(app::ids::kButtonPadBase + 3);
+    auto click = [&] {
+        surface.inject({hal::ControlType::Button, button, 1.0f});
+        surface.inject({hal::ControlType::Button, button, 0.0f});
+        machine.update();
+    };
+    CHECK(pad.mode == app::PadMode::Sequencer);
+    click();
+    CHECK(pad.mode == app::PadMode::FreePlay);
+    CHECK(machine.touchPad(2).mode == app::PadMode::Sequencer);
+    click();
+    CHECK(pad.mode == app::PadMode::Sequencer);
+
+    auto press = [&](std::uint16_t id, bool down) {
+        surface.inject({hal::ControlType::Button, id, down ? 1.0f : 0.0f});
+        machine.update();
+    };
+    auto touch = [&](std::initializer_list<float> positions) {
+        hal::StripFrame f;
+        for (float p : positions)
+            f.touches[f.count++] = {p, 0.3f};
+        surface.setStrip(3, f);
+        machine.update();
+        return pad.repeatTicks;
+    };
+    CHECK(touch({0.1f}) == 0); // note repeat is off until F1 is pressed
+    press(app::ids::kButtonRepeat, true);
+    press(app::ids::kButtonRepeat, false);
+    CHECK(machine.noteRepeat());
+    CHECK(pad.repeatTicks == app::kRepeatEighth);
+    CHECK(touch({0.1f, 0.9f}) == app::kRepeatThirtySecond);
+    CHECK(touch({0.1f}) == app::kRepeatEighth);
+    CHECK(touch({}) == 0);
+    touch({0.5f});
+    press(app::ids::kButtonRepeat, true);
+    CHECK(pad.repeatTicks == 0);
+}
+
+TEST_CASE("Drum machine: the striking finger, resting fingers and F3 + strip for pitch") {
+    hal::SimControlSurface surface;
+    app::DrumMachine machine(surface);
+    const auto& pad = machine.touchPad(1);
+    auto strip = [&](std::initializer_list<float> positions) {
+        hal::StripFrame f;
+        for (float p : positions)
+            f.touches[f.count++] = {p, 0.3f};
+        surface.setStrip(1, f);
+        machine.update();
+    };
+    auto strike = [&] {
+        surface.inject({hal::ControlType::PadStrike, 1, 1.0f});
+        machine.update();
+    };
+    auto wait = [&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        machine.update();
+    };
+    strip({0.2f}); // a finger that lands without a strike rests there
+    CHECK(pad.handAmount == 0.0f);
+    wait();
+    CHECK(pad.handAmount > 0.3f);
+    CHECK(pad.handPosition == doctest::Approx(0.2));
+
+    strip({0.2f, 0.8f}); // a second one strikes: touch first, then the impact
+    strike();
+    CHECK(pad.strikePosition == doctest::Approx(0.8));
+    CHECK(pad.handPosition == doctest::Approx(0.2));
+    wait();
+    CHECK(pad.handPosition == doctest::Approx(0.2)); // it doesn't turn into a resting one
+
+    strip({});
+    surface.inject({hal::ControlType::PadRelease, 1, 0.0f});
+    machine.update();
+    CHECK(pad.handAmount == 0.0f);
+    strike(); // the impact first, then the touch
+    strip({0.4f});
+    CHECK(pad.strikePosition == doctest::Approx(0.4));
+    wait();
+    CHECK(pad.handAmount == 0.0f);
+    strip({});
+
+    surface.inject({hal::ControlType::Button, app::ids::kButtonPitch, 1.0f});
+    strip({1.0f});
+    CHECK(machine.padPitch(1) == 12.0f);
+    strip({0.5f});
+    CHECK(machine.padPitch(1) == 0.0f);
+    strip({0.29f});
+    CHECK(machine.padPitch(1) == -5.0f); // whole semitones
+    CHECK(pad.strikePosition == doctest::Approx(0.4));
+    strip({});
+    surface.inject({hal::ControlType::Button, app::ids::kButtonPitch, 0.0f});
+    strip({0.9f});
+    CHECK(machine.padPitch(1) == -5.0f);
+
+    // A finger that was already there keeps its job.
+    wait();
+    CHECK(pad.handAmount > 0.3f);
+    surface.inject({hal::ControlType::Button, app::ids::kButtonPitch, 1.0f});
+    strip({0.85f});
+    machine.setNoteRepeat(true);
+    CHECK(machine.padPitch(1) == -5.0f);
+    CHECK(pad.handPosition == doctest::Approx(0.85));
+}
+
+TEST_CASE("Finger position and a resting hand are recorded and played back") {
+    Rig rig;
+    Song song = Song::makeDefault();
+    rig.setSong(song);
+    std::string error;
+    auto program = compilePatch(makeHandDrum(), error);
+    REQUIRE(program != nullptr);
+    rig.send(cmd::setPadProgram(3, program.get()));
+    rig.send(cmd::make(CommandType::Play));
+    rig.send(cmd::make(CommandType::ToggleRecording));
+    auto play = [&rig](float position, float hand) {
+        rig.send(cmd::padControl(3, kHandPositionControl, 0.3f));
+        rig.send(cmd::padControl(3, kHandAmountControl, hand));
+        rig.send(cmd::noteOn(3, 0.8f));
+        rig.render(2);
+        rig.send(cmd::padControl(3, kPositionControl, position)); // the strip is a little later
+        rig.render(8);
+        rig.send(cmd::noteOff(3));
+        rig.render(38);
+    };
+    auto levels = [&rig](std::vector<float>& out, int blocks) {
+        for (int i = 0; i < blocks; ++i) {
+            rig.render();
+            out.push_back(*std::max_element(rig.l.begin(), rig.l.end()));
+        }
+    };
+    rig.render();
+    play(0.5f, 0.0f);
+    play(0.1f, 0.9f);
+    rig.send(cmd::padControl(3, kHandAmountControl, 0.4f));
+    rig.render();
+    rig.send(cmd::make(CommandType::TogglePause)); // stops with the hand still resting
+    rig.render();
+
+    app::TakeRecorder recorder;
+    for (const EngineEvent& e : rig.events)
+        recorder.apply(song, e);
+    const Track* track = song.sequences[0].findTrack(0, 3);
+    REQUIRE(track != nullptr);
+    auto valueAt = [track](int control, std::int64_t tick) {
+        const Channel* c = track->find(ChannelKind::Control, control);
+        REQUIRE(c != nullptr);
+        float value = 0.0f;
+        for (const Point& p : c->points)
+            if (p.tick <= tick)
+                value = p.value;
+        return value;
+    };
+    CHECK(valueAt(kPositionControl, 5) == 0.5f);
+    CHECK(valueAt(kPositionControl, 55) == 0.1f);
+    CHECK(valueAt(kHandAmountControl, 70) == 0.9f);  // stays after the note
+    CHECK(valueAt(kHandAmountControl, 300) == 0.0f); // but not for ever
+
+    // Playing it back sounds as it did: the second, muted strike dies away faster.
+    rig.send(cmd::padControl(3, kHandAmountControl, 0.0f));
+    rig.send(cmd::make(CommandType::AllNotesOff));
+    rig.setSong(song);
+    rig.send(cmd::make(CommandType::Play));
+    std::vector<float> played;
+    levels(played, 96);
+    CHECK(played[2] > 0.05f);
+    CHECK(played[50] > 0.02f);
+    CHECK(played[46] / played[2] > 3.0f * (played[94] / played[50]));
+}
+
+TEST_CASE("Default kit: 8 sounds in pad order") {
+    hal::SimControlSurface surface;
+    app::DrumMachine machine(surface);
+    app::loadKit(machine, {});
+    const char* names[] = {"1 Hard Kick", "2 Soft Kick", "3 Hard Snare",   "4 Soft Snare",
+                           "5 High Tom",  "6 Low Tom",   "7 Closed Hihat", "8 Open Hihat"};
+    for (int pad = 0; pad < kNumPads; ++pad) {
+        REQUIRE(machine.padSample(pad) != nullptr);
+        CHECK(machine.padSample(pad)->name == names[pad]);
+        CHECK(machine.padSample(pad)->sampleRate == 48000);
+    }
+}

@@ -1,23 +1,35 @@
-// TotemDrum test app - console harness for the backend.
-// Type a pad number (1-16) and Enter to play it, or one of the commands printed at start-up.
+// TotemDrum test app: runs the full drum machine on the desktop with a simulated front panel.
+// The keyboard and mouse wheel act as the hardware buttons and jog wheel (see KeyboardMapper.h).
+//
+// Two windows:
+//   - "Hardware": the drum machine's front panel, played with the mouse (see HardwarePanel.h)
+//   - "Test App": temporary status and test controls
+
+#include "HardwarePanel.h"
+#include "InstrumentPanel.h"
+#include "KeyboardMapper.h"
 
 #include "totem/app/AppOptions.h"
 #include "totem/app/ControlIds.h"
 #include "totem/app/DrumMachine.h"
+#include "totem/app/NoteRepeat.h"
 #include "totem/hal/SimControlSurface.h"
 
-#include <atomic>
-#include <chrono>
+#include <SDL3/SDL.h>
+#define SDL_MAIN_HANDLED // keep our own main() (console app); we call SDL_SetMainReady()
+#include <SDL3/SDL_main.h>
+#include <imgui.h>
+#include <imgui_impl_sdl3.h>
+#include <imgui_impl_sdlrenderer3.h>
+
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
-#include <cstdlib>
-#include <deque>
-#include <iostream>
-#include <mutex>
-#include <sstream>
-#include <string>
-#include <thread>
 
 #if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX // stop windows.h defining min/max macros, which break std::min/std::max
+#endif
 #include <windows.h>
 #include <timeapi.h>
 #endif
@@ -26,48 +38,268 @@ using namespace totem;
 
 namespace {
 
-// Lines typed on stdin, read by a background thread so the main loop never blocks.
-class ConsoleInput {
-public:
-    ConsoleInput()
-        : thread_([this] {
-              std::string line;
-              while (std::getline(std::cin, line)) {
-                  if (line.rfind("\xEF\xBB\xBF", 0) == 0) // UTF-8 BOM (e.g. piped from PowerShell)
-                      line.erase(0, 3);
-                  std::lock_guard lock(mutex_);
-                  lines_.push_back(line);
-              }
-              eof_ = true;
-          }) {
-        thread_.detach(); // blocked in getline; exits with the process
-    }
+constexpr Uint64 kFrameIntervalNs = 16'666'667; // ~60 fps redraw
 
-    bool next(std::string& line) {
-        std::lock_guard lock(mutex_);
-        if (lines_.empty())
+const char* stateName(TransportState s) {
+    switch (s) {
+    case TransportState::Stopped: return "STOPPED";
+    case TransportState::CountIn: return "COUNT-IN";
+    case TransportState::Playing: return "PLAYING";
+    }
+    return "?";
+}
+
+ImU32 toImColor(hal::Rgb c) { return IM_COL32(c.r, c.g, c.b, 255); }
+
+void drawLed(const char* label, hal::Rgb colour) {
+    const float radius = ImGui::GetTextLineHeight() * 0.5f;
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const bool off = colour == hal::Rgb{};
+    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(pos.x + radius, pos.y + radius), radius,
+                                                off ? IM_COL32(60, 60, 60, 255) : toImColor(colour));
+    ImGui::Dummy(ImVec2(radius * 2.0f, radius * 2.0f));
+    ImGui::SameLine();
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(0.0f, radius * 3.0f);
+}
+
+// Position within a sequence, for display (ignores speed changes made while playing).
+double sequencePosition(const Sequence& s, double songPos) {
+    const double L = songPos * std::clamp(s.speed, kMinSequenceSpeed, kMaxSequenceSpeed);
+    const auto length = static_cast<double>(s.length);
+    const double loopLength = static_cast<double>(std::max<std::int64_t>(1, s.loopEnd - s.loopStart));
+    double from = 0.0, progress = L, to = length;
+    if (L >= length) {
+        from = static_cast<double>(s.loopStart);
+        to = static_cast<double>(s.loopEnd);
+        progress = std::fmod(L - length, loopLength);
+    }
+    return s.direction == PlayDirection::Reverse ? to - progress : from + progress;
+}
+
+// Temporary controls for the sequence being recorded, until the real sequence GUI exists.
+void drawSequence(app::DrumMachine& machine, std::int64_t ticksPerBar) {
+    const Song& song = machine.song();
+    const Sequence* seq = song.findSequence(song.recordSequenceId);
+    if (seq == nullptr)
+        return;
+    ImGui::SeparatorText("Sequence (recording into)");
+
+    int notes = 0;
+    for (const Track& t : seq->tracks)
+        for (const Channel& c : t.channels)
+            if (c.kind == ChannelKind::Gate)
+                for (const Point& p : c.points)
+                    notes += p.value > 0.0f ? 1 : 0;
+    const auto pos = static_cast<std::int64_t>(sequencePosition(*seq, machine.songPosition()));
+    ImGui::Text("%s   at %lld.%lld   %d notes   undo levels: %zu", seq->name.c_str(),
+                static_cast<long long>(pos / ticksPerBar + 1), static_cast<long long>(pos % ticksPerBar / kInternalPpqn + 1),
+                notes, machine.undoLevels());
+
+    const std::uint32_t id = seq->id;
+    auto edit = [&machine, id](auto&& change) {
+        machine.editSong([&](Song& s) {
+            if (Sequence* q = s.findSequence(id))
+                change(*q);
+        });
+    };
+
+    int bars[3] = {static_cast<int>(seq->length / ticksPerBar), static_cast<int>(seq->loopStart / ticksPerBar),
+                   static_cast<int>(seq->loopEnd / ticksPerBar)};
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18.0f);
+    if (ImGui::SliderInt3("Length / loop start / loop end (bars)", bars, 0, 16)) {
+        bars[0] = std::max(1, bars[0]);
+        bars[1] = std::clamp(bars[1], 0, bars[0] - 1);
+        bars[2] = std::clamp(bars[2], bars[1] + 1, bars[0]);
+        edit([&](Sequence& q) {
+            q.length = bars[0] * ticksPerBar;
+            q.loopStart = bars[1] * ticksPerBar;
+            q.loopEnd = bars[2] * ticksPerBar;
+        });
+    }
+    float speed = static_cast<float>(seq->speed);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18.0f);
+    if (ImGui::SliderFloat("Speed", &speed, 0.25f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic))
+        edit([&](Sequence& q) { q.speed = speed; });
+    bool reverse = seq->direction == PlayDirection::Reverse;
+    if (ImGui::Checkbox("Reverse", &reverse))
+        edit([&](Sequence& q) { q.direction = reverse ? PlayDirection::Reverse : PlayDirection::Forward; });
+    ImGui::SameLine();
+    bool active = seq->active;
+    if (ImGui::Checkbox("Active", &active))
+        edit([&](Sequence& q) { q.active = active; });
+    ImGui::SameLine();
+    if (ImGui::Button("Clear notes"))
+        edit([](Sequence& q) { q.tracks.clear(); });
+}
+
+// What the drum machine is receiving from the touch pads.
+void drawTouchPads(const app::DrumMachine& machine) {
+    ImGui::SeparatorText("Touch pads (play them in the Hardware window)");
+    if (!ImGui::BeginTable("touch pads", 7, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp))
+        return;
+    for (const char* heading : {"Pad", "Mode", "Velocity", "Pressure", "Side", "Repeat", "Touches (position / size)"})
+        ImGui::TableSetupColumn(heading);
+    ImGui::TableHeadersRow();
+    for (int i = 0; i < hal::kNumTouchPads; ++i) {
+        const app::TouchPadState& pad = machine.touchPad(i);
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        const Sample* sample = machine.padSample(i);
+        ImGui::Text("%s%s", sample != nullptr ? sample->name.c_str() : "(empty)", pad.held ? " *" : "");
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(pad.mode == app::PadMode::Sequencer ? "Sequencer" : "Free play");
+        ImGui::TableNextColumn();
+        ImGui::Text("%.2f", pad.velocity);
+        ImGui::TableNextColumn();
+        ImGui::Text("%.2f", pad.pressure);
+        ImGui::TableNextColumn();
+        ImGui::Text("%+.2f", pad.side);
+        ImGui::TableNextColumn();
+        if (pad.repeatTicks > 0)
+            ImGui::Text("1/%d", 4 * kInternalPpqn / pad.repeatTicks);
+        ImGui::TableNextColumn();
+        for (const auto& touch : pad.touches) {
+            if (!touch.down)
+                continue;
+            ImGui::Text("%.3f / %.2f ", touch.position, touch.size);
+            ImGui::SameLine();
+        }
+    }
+    ImGui::EndTable();
+}
+
+// Temporary status / test panel.
+void drawPanel(app::DrumMachine& machine, hal::SimControlSurface& surface, int countInBeat, float& velocity,
+               testapp::InstrumentPanel& instruments) {
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->WorkPos);
+    ImGui::SetNextWindowSize(vp->WorkSize);
+    ImGui::Begin("Test panel", nullptr,
+                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse);
+
+    // Transport
+    const TransportState state = machine.transportState();
+    const std::int64_t tick = machine.songTick();
+    const int bpb = machine.engine().beatsPerBar();
+    const std::int64_t ticksPerBar = static_cast<std::int64_t>(kInternalPpqn) * bpb;
+    ImGui::SeparatorText("Transport");
+    if (state == TransportState::CountIn)
+        ImGui::Text("%s %d/%d", stateName(state), countInBeat + 1, bpb);
+    else
+        ImGui::TextUnformatted(stateName(state));
+    ImGui::SameLine(0.0f, 30.0f);
+    if (machine.isRecording())
+        ImGui::TextColored(ImVec4(1.0f, 0.25f, 0.25f, 1.0f), state == TransportState::Stopped ? "REC ARMED" : "REC");
+    else
+        ImGui::TextDisabled("rec off");
+    ImGui::Text("Position %lld.%lld.%02lld   Tempo %.0f BPM", static_cast<long long>(tick / ticksPerBar + 1),
+                static_cast<long long>(tick % ticksPerBar / kInternalPpqn + 1),
+                static_cast<long long>(tick % kInternalPpqn), machine.tempo());
+    bool metronome = machine.metronomeInPlayback();
+    if (ImGui::Checkbox("Metronome during playback (always on when recording)", &metronome))
+        machine.setMetronomeInPlayback(metronome);
+
+    if (!ImGui::BeginTabBar("tabs")) {
+        ImGui::End();
+        return;
+    }
+    if (ImGui::BeginTabItem("Sounds")) {
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+        ImGui::SliderFloat("Velocity of a mouse click", &velocity, 0.05f, 1.0f, "%.2f");
+        ImGui::Text("F1 note repeat: %s     F3 pitch by strip: %s", machine.noteRepeat() ? "ON" : "off",
+                    machine.settingPitch() ? "HELD" : "off");
+        instruments.draw(machine);
+        ImGui::EndTabItem();
+    }
+    if (!ImGui::BeginTabItem("Status")) {
+        ImGui::EndTabBar();
+        ImGui::End();
+        return;
+    }
+    drawSequence(machine, ticksPerBar);
+
+    // LEDs as the hardware would show them
+    ImGui::SeparatorText("Panel LEDs");
+    drawLed("Beat", surface.led(app::ids::kLedBeat));
+    drawLed("Play", surface.led(app::ids::kLedPlay));
+    drawLed("Record", surface.led(app::ids::kLedRecord));
+    ImGui::NewLine();
+
+    drawTouchPads(machine);
+
+    // Help + diagnostics
+    ImGui::SeparatorText("Keys");
+    ImGui::TextUnformatted("Space: play from start    Left Alt: pause/resume (hold 1 s: stop all sounds)\n"
+                           "Right Ctrl: record on/off    Right Alt: undo    Mouse wheel: jog (Shift = x10)\n"
+                           "F1: note repeat on/off    F3 (hold) + touch strip: pad pitch");
+    ImGui::SeparatorText("Audio");
+    const auto& audio = machine.audioDevice();
+    ImGui::Text("%s / %s, %.0f Hz, %u frames (%.2f ms)", audio.apiName().c_str(), audio.deviceName().c_str(),
+                audio.sampleRate(), audio.bufferFrames(), 1000.0 * audio.bufferFrames() / audio.sampleRate());
+    ImGui::Text("Voices %d   Underruns %llu", machine.engine().activeVoiceCount(),
+                static_cast<unsigned long long>(audio.underruns()));
+
+    ImGui::EndTabItem();
+    ImGui::EndTabBar();
+    ImGui::End();
+}
+
+// A desktop window with its own ImGui context (ImGui keeps all its state in a context).
+struct GuiWindow {
+    SDL_Window* window = nullptr;
+    SDL_Renderer* renderer = nullptr;
+    ImGuiContext* context = nullptr;
+
+    bool create(const char* title, int width, int height, float scale) {
+        window = SDL_CreateWindow(title, width, height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        renderer = window ? SDL_CreateRenderer(window, nullptr) : nullptr;
+        if (renderer == nullptr)
             return false;
-        line = std::move(lines_.front());
-        lines_.pop_front();
+        context = ImGui::CreateContext();
+        ImGui::SetCurrentContext(context); // CreateContext() keeps the previous one current
+        ImGui::GetIO().IniFilename = nullptr;
+        ImGui::StyleColorsDark();
+        ImGui::GetStyle().ScaleAllSizes(scale);
+        ImGui::GetStyle().FontScaleDpi = scale;
+        ImGui_ImplSDLRenderer3_Init(renderer);
         return true;
     }
-    bool eof() const { return eof_; }
 
-private:
-    std::mutex mutex_;
-    std::deque<std::string> lines_;
-    std::atomic<bool> eof_{false};
-    std::thread thread_;
+    // Draws whatever was added since ImGui::NewFrame().
+    void present() {
+        ImGui::Render();
+        const ImGuiIO& io = ImGui::GetIO();
+        SDL_SetRenderScale(renderer, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
+        SDL_SetRenderDrawColor(renderer, 20, 20, 24, 255);
+        SDL_RenderClear(renderer);
+        ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+        SDL_RenderPresent(renderer);
+    }
+
+    void destroy() {
+        ImGui::SetCurrentContext(context);
+        ImGui_ImplSDLRenderer3_Shutdown();
+        ImGui::DestroyContext(context);
+        SDL_DestroyRenderer(renderer);
+        SDL_DestroyWindow(window);
+    }
 };
 
-void printCommands() {
-    std::printf("\nCommands:\n"
-                "  1-16        play a pad (simulated pad strike)\n"
-                "  play, stop  transport (simulated buttons)\n"
-                "  bpm N       set tempo\n"
-                "  beats       toggle printing beat events\n"
-                "  stats       show voices / underruns\n"
-                "  q           quit\n\n");
+// Puts the two windows next to each other if the screen is wide enough.
+void arrangeWindows(SDL_Window* left, SDL_Window* right) {
+    SDL_Rect area{};
+    int top = 0, frame = 0, leftWidth = 0, rightWidth = 0;
+    if (!SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &area))
+        return;
+    SDL_GetWindowBordersSize(left, &top, &frame, nullptr, nullptr);
+    SDL_GetWindowSize(left, &leftWidth, nullptr);
+    SDL_GetWindowSize(right, &rightWidth, nullptr);
+    const int spare = area.w - leftWidth - rightWidth - 4 * frame;
+    const int gap = std::max(0, spare / 3);
+    SDL_SetWindowPosition(left, area.x + frame + gap, area.y + top);
+    SDL_SetWindowPosition(right, area.x + area.w - rightWidth - frame - gap, area.y + top);
 }
 
 } // namespace
@@ -90,77 +322,130 @@ int main(int argc, char** argv) {
     }
 
 #if defined(_WIN32)
-    timeBeginPeriod(1); // 1 ms sleep granularity for the control loop
+    timeBeginPeriod(1); // 1 ms wait granularity for the input loop
 #endif
 
+    // --- Drum machine ---
     hal::SimControlSurface surface;
     app::DrumMachine machine(surface);
-
     if (!machine.startAudio(options.audio, error)) {
         std::fprintf(stderr, "Audio: %s\n", error.c_str());
         return 1;
     }
     const auto& audio = machine.audioDevice();
-    std::printf("Audio: %s / %s, %.0f Hz, %u frames per buffer (%.2f ms), reported latency %.2f ms\n",
+    std::printf("Audio: %s / %s, %.0f Hz, %u frames per buffer, reported latency %.2f ms\n",
                 audio.apiName().c_str(), audio.deviceName().c_str(), audio.sampleRate(), audio.bufferFrames(),
-                1000.0 * audio.bufferFrames() / audio.sampleRate(), audio.latencyMs());
-
+                audio.latencyMs());
     if (options.midiPort) {
         if (machine.openMidiInput(*options.midiPort, error))
-            std::printf("MIDI in: %s (notes 36-51 play pads 1-16)\n", machine.midiInput().portName().c_str());
+            std::printf("MIDI in: %s\n", machine.midiInput().portName().c_str());
         else
             std::printf("MIDI in: %s\n", error.c_str());
     }
+    app::loadKit(machine, options);
 
-    app::loadKit(machine, options, static_cast<int>(audio.sampleRate()));
-
-    bool printBeats = false;
+    int countInBeat = 0;
     machine.setEventListener([&](const EngineEvent& e) {
-        if (e.type == EventType::Beat && printBeats)
-            std::printf("beat %lld\n", static_cast<long long>(e.position));
-        else if (e.type == EventType::TempoChanged)
-            std::printf("tempo %.1f BPM\n", e.value);
+        if (e.type == EventType::CountInBeat)
+            countInBeat = static_cast<int>(e.position);
     });
 
-    printCommands();
-    ConsoleInput console;
-    bool running = true;
-    while (running) {
-        const bool inputClosed = console.eof(); // read before draining so no line is missed
-        std::string line;
-        while (console.next(line)) {
-            std::istringstream in(line);
-            std::string word;
-            in >> word;
-            if (word.empty())
-                continue;
-            if (word == "q" || word == "quit") {
-                running = false;
-            } else if (word == "play" || word == "stop") {
-                const auto id = word == "play" ? app::ids::kButtonPlay : app::ids::kButtonStop;
-                surface.inject({hal::ControlType::Button, id, 1.0f});
-                surface.inject({hal::ControlType::Button, id, 0.0f});
-            } else if (word == "bpm") {
-                double bpm = 0;
-                if (in >> bpm)
-                    machine.setTempo(bpm);
-            } else if (word == "beats") {
-                printBeats = !printBeats;
-            } else if (word == "stats") {
-                std::printf("voices %d, underruns %llu\n", machine.engine().activeVoiceCount(),
-                            static_cast<unsigned long long>(audio.underruns()));
-            } else if (int pad = std::atoi(word.c_str()); pad >= 1 && pad <= kNumPads) {
-                surface.inject({hal::ControlType::PadStrike, static_cast<std::uint16_t>(pad - 1), 1.0f});
-                surface.inject({hal::ControlType::PadRelease, static_cast<std::uint16_t>(pad - 1), 0.0f});
-            } else {
-                printCommands();
-            }
-        }
-        if (inputClosed)
-            running = false;
-        machine.update();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    // --- Window ---
+    SDL_SetMainReady();
+    SDL_SetHint(SDL_HINT_WINDOWS_ENABLE_MENU_MNEMONICS, "0"); // Alt must not open the system menu
+    SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1"); // the click that switches window also counts
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+        return 1;
     }
+    const float scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+    SDL_Rect screen{0, 0, 1920, 1080};
+    SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &screen);
+    const int maxHeight = screen.h * 9 / 10; // leave room for the title bar
+
+    // Hardware panel: 3 pixels per millimetre, if that fits the screen.
+    const float perMm = std::min(3.0f * scale, static_cast<float>(maxHeight) / testapp::HardwarePanel::kHeight);
+
+    IMGUI_CHECKVERSION();
+    GuiWindow hardwareWindow;
+    GuiWindow testWindow;
+    if (!hardwareWindow.create("TotemDrum - Hardware", static_cast<int>(testapp::HardwarePanel::kWidth * perMm),
+                               static_cast<int>(testapp::HardwarePanel::kHeight * perMm), scale) ||
+        !testWindow.create("TotemDrum - Test App", static_cast<int>(820 * scale),
+                           std::min(static_cast<int>(820 * scale), maxHeight), scale)) {
+        std::fprintf(stderr, "SDL window/renderer: %s\n", SDL_GetError());
+        return 1;
+    }
+    arrangeWindows(hardwareWindow.window, testWindow.window);
+
+    // ImGui handles the mouse in the test window only; HardwarePanel reads SDL's events itself.
+    ImGui::SetCurrentContext(testWindow.context);
+    ImGui_ImplSDL3_InitForSDLRenderer(testWindow.window, testWindow.renderer);
+    // Let SDL keep sending mouse events while dragging outside a window. ImGui's own version of
+    // this would cancel drags in the hardware window.
+    ImGui_ImplSDL3_SetMouseCaptureMode(ImGui_ImplSDL3_MouseCaptureMode_Disabled);
+    SDL_SetHint(SDL_HINT_MOUSE_AUTO_CAPTURE, "1");
+
+    testapp::HardwarePanel hardware(surface);
+    testapp::KeyboardMapper keyboard(surface);
+    testapp::InstrumentPanel instruments;
+    float velocity = 0.8f; // of a mouse click on a pad
+
+    // --- Loop ---
+    // Input is handled as soon as it arrives (waiting at most 1 ms) and passed straight to the
+    // engine; the screen is redrawn at ~60 fps without vsync so drawing never delays input.
+    bool running = true;
+    Uint64 nextFrame = 0;
+    while (running) {
+        SDL_Event event;
+        if (SDL_WaitEventTimeout(&event, 1)) {
+            do {
+                ImGui_ImplSDL3_ProcessEvent(&event);
+                keyboard.handle(event);
+                if (SDL_GetWindowFromEvent(&event) == hardwareWindow.window)
+                    hardware.handle(event);
+                if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+                    running = false;
+            } while (SDL_PollEvent(&event));
+        }
+
+        const Uint64 now = SDL_GetTicksNS();
+        hardware.update(now);
+        machine.update();
+
+        if (now < nextFrame)
+            continue;
+        nextFrame = now + kFrameIntervalNs;
+
+        // Hardware window
+        ImGui::SetCurrentContext(hardwareWindow.context);
+        ImGuiIO& io = ImGui::GetIO();
+        int width = 0, height = 0;
+        SDL_GetWindowSize(hardwareWindow.window, &width, &height);
+        const float density = SDL_GetWindowPixelDensity(hardwareWindow.window);
+        io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
+        io.DisplayFramebufferScale = ImVec2(density, density);
+        hardware.setWindowSize(io.DisplaySize.x, io.DisplaySize.y);
+        ImGui_ImplSDLRenderer3_NewFrame();
+        ImGui::NewFrame();
+        hardware.draw(*ImGui::GetBackgroundDrawList(), machine);
+        hardwareWindow.present();
+
+        // Test window
+        ImGui::SetCurrentContext(testWindow.context);
+        ImGui_ImplSDLRenderer3_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+        drawPanel(machine, surface, countInBeat, velocity, instruments);
+        hardware.setVelocity(velocity);
+        testWindow.present();
+    }
+
+    ImGui::SetCurrentContext(testWindow.context);
+    ImGui_ImplSDL3_Shutdown();
+    testWindow.destroy();
+    hardwareWindow.destroy();
+    SDL_Quit();
 
 #if defined(_WIN32)
     timeEndPeriod(1);

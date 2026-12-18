@@ -76,9 +76,8 @@ TEST_CASE("Choke group: triggering one pad stops the other") {
     for (int pad : {0, 1}) {
         push(engine, cmd::assignSample(pad, sample.get()));
         push(engine, cmd::setPadParam(pad, PadParam::ChokeGroup, 1));
-        push(engine, cmd::setPadParam(pad, PadParam::Release, 0));
     }
-    Output out(16);
+    Output out(480); // longer than the 5 ms choke fade
     push(engine, cmd::noteOn(0, 1.0f));
     out.render(engine);
     CHECK(engine.activeVoiceCount() == 1);
@@ -93,6 +92,7 @@ TEST_CASE("Gate mode releases on note-off; one-shot ignores it") {
     auto sample = constantSample(48000);
     push(engine, cmd::assignSample(0, sample.get()));
     push(engine, cmd::setPadParam(0, PadParam::Release, 0));
+    push(engine, cmd::setPadParam(0, PadParam::PlayMode, 0));
     Output out(16);
 
     push(engine, cmd::noteOn(0, 1.0f));
@@ -152,18 +152,20 @@ TEST_CASE("Voice stealing keeps polyphony bounded") {
     CHECK(engine.activeVoiceCount() == kMaxVoices);
 }
 
-TEST_CASE("Transport emits a beat event every kInternalPpqn ticks") {
+TEST_CASE("The output never exceeds full scale, and recovers afterwards") {
     Engine engine;
     engine.prepare(48000.0);
-    push(engine, cmd::setTempo(120.0));
-    push(engine, cmd::make(CommandType::TransportStart));
-    Output out(480);
-    for (int i = 0; i < 99; ++i) // just under one second: beats at 0 s and 0.5 s
-        out.render(engine);
+    auto sample = constantSample(4800);
+    push(engine, cmd::assignSample(0, sample.get()));
+    for (int i = 0; i < 10; ++i)
+        push(engine, cmd::noteOn(0, 1.0f));
+    Output out(4800);
+    out.render(engine);
+    CHECK(*std::max_element(out.l.begin(), out.l.end()) == doctest::Approx(1.0f));
+    CHECK(std::all_of(out.l.begin(), out.l.end(), [](float v) { return v <= 1.0001f; }));
 
-    int beats = 0;
-    EngineEvent e;
-    while (engine.popEvent(e))
-        beats += e.type == EventType::Beat ? 1 : 0;
-    CHECK(beats == 2);
+    out.render(engine); // silence while it recovers
+    push(engine, cmd::noteOn(0, 1.0f));
+    out.render(engine);
+    CHECK(out.l.back() == doctest::Approx(kCentreGain));
 }

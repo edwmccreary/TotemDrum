@@ -1,6 +1,5 @@
 #include "totem/app/AppOptions.h"
 
-#include "totem/app/DemoKit.h"
 #include "totem/app/DrumMachine.h"
 #include "totem/platform/MidiInput.h"
 
@@ -53,7 +52,7 @@ void printAppOptionsHelp(const char* program) {
                 "  --buffer FRAMES   buffer size (default 128)\n"
                 "  --periods N       number of buffers, ALSA (default 2)\n"
                 "  --midi [TEXT]     open a MIDI input (first port, or one whose name contains TEXT)\n"
-                "  --kit FOLDER      load WAV files from FOLDER onto pads 1-16 (default: built-in demo kit)\n",
+                "  --kit FOLDER      load WAV files from FOLDER onto pads 1-8 (default: assets/kits/default)\n",
                 program);
 }
 
@@ -69,28 +68,18 @@ void printDevices() {
         std::printf("    %s\n", p.c_str());
 }
 
-void loadKit(DrumMachine& machine, const AppOptions& options, int sampleRate) {
-    if (!options.kitFolder) {
-        const auto kit = makeDemoKit(sampleRate);
-        for (std::size_t i = 0; i < kit.size(); ++i)
-            machine.setPadSample(static_cast<int>(i), kit[i]);
-        // Closed hat (pad 3) chokes open hat (pad 4).
-        machine.setPadParam(2, PadParam::ChokeGroup, 1);
-        machine.setPadParam(3, PadParam::ChokeGroup, 1);
-        std::printf("Loaded demo kit: 1 kick, 2 snare, 3 closed hat, 4 open hat\n");
-        return;
-    }
-
+void loadKit(DrumMachine& machine, const AppOptions& options) {
+    const std::filesystem::path folder = options.kitFolder.value_or(TOTEM_DEFAULT_KIT_DIR);
     std::vector<std::filesystem::path> files;
     std::error_code ec;
-    for (const auto& entry : std::filesystem::directory_iterator(*options.kitFolder, ec)) {
+    for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
         std::string ext = entry.path().extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (entry.is_regular_file() && ext == ".wav")
             files.push_back(entry.path());
     }
     if (ec)
-        std::printf("Cannot read kit folder: %s\n", ec.message().c_str());
+        std::printf("Cannot read kit folder %s: %s\n", folder.string().c_str(), ec.message().c_str());
     std::sort(files.begin(), files.end());
 
     for (int pad = 0; pad < kNumPads && pad < static_cast<int>(files.size()); ++pad) {
@@ -100,6 +89,11 @@ void loadKit(DrumMachine& machine, const AppOptions& options, int sampleRate) {
         else
             std::printf("Pad %2d: failed to load %s (%s)\n", pad + 1,
                         files[static_cast<std::size_t>(pad)].filename().string().c_str(), error.c_str());
+    }
+    if (!options.kitFolder) {
+        // The closed hihat (pad 7) cuts off the open one (pad 8), and the other way round.
+        machine.setPadParam(6, PadParam::ChokeGroup, 1);
+        machine.setPadParam(7, PadParam::ChokeGroup, 1);
     }
 }
 

@@ -14,12 +14,21 @@ enum class ControlType : std::uint8_t {
     PadStrike,   // value: strike velocity 0..1
     PadPressure, // value: continuous pressure 0..1 while held
     PadRelease,  // value unused
+    PadSide,     // value: side-to-side position, -1 = left, 0 = centre, 1 = right
+    TouchDown,   // a finger touched a pad's strip: touch, value = position, size
+    TouchMove,   // same, when the finger moved or its size changed
+    TouchUp,     // same, at the last known position
 };
 
 struct ControlEvent {
     ControlType type{};
-    std::uint16_t id = 0; // index within its type (pad 0..15, knob 0..n, ...)
+    std::uint16_t id = 0; // index within its type (touch pad 0..7, knob 0..n, ...)
     float value = 0.0f;
+
+    // Touch events only. A pad's strip follows up to 5 fingers at once; each keeps its number
+    // while it stays down. Position: 0 = bottom of the strip, 1 = top.
+    std::uint8_t touch = 0; // finger number 0..4
+    float size = 0.0f;      // contact size 0..1
 };
 
 struct Rgb {

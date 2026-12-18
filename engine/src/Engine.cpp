@@ -7,13 +7,46 @@
 
 namespace totem {
 
-Engine::Engine() { clock_.prepare(sampleRate_); }
+namespace {
+constexpr double kTwoPi = 6.28318530717958647692;
 
-void Engine::prepare(double sampleRate) noexcept {
+void fillClick(Sample& s, double sampleRate, double frequency) {
+    constexpr double kSeconds = 0.03;
+    s.name = "Metronome";
+    s.sampleRate = static_cast<int>(sampleRate);
+    s.numChannels = 1;
+    s.numFrames = static_cast<std::int64_t>(kSeconds * sampleRate);
+    s.data.resize(static_cast<std::size_t>(s.numFrames));
+    for (std::int64_t i = 0; i < s.numFrames; ++i) {
+        const double t = static_cast<double>(i) / sampleRate;
+        s.data[static_cast<std::size_t>(i)] = static_cast<float>(std::sin(kTwoPi * frequency * t) * std::exp(-t * 150.0));
+    }
+}
+} // namespace
+
+static_assert(kNumPads <= 32, "recordedHeld_ is a 32-bit mask");
+
+Engine::Engine() {
+    rack_[0] = &pads_;
+    sequencer_.setOutput(this);
+    clock_.prepare(sampleRate_);
+    buildMetronomeClicks();
+}
+
+void Engine::prepare(double sampleRate) {
     sampleRate_ = sampleRate;
     clock_.prepare(sampleRate);
-    for (auto& v : voices_)
-        v.kill();
+    idleClock_.prepare(sampleRate);
+    for (Instrument* instrument : rack_)
+        if (instrument != nullptr)
+            instrument->prepare(sampleRate);
+    metronomeVoice_.kill();
+    buildMetronomeClicks();
+}
+
+void Engine::buildMetronomeClicks() {
+    fillClick(clickAccent_, sampleRate_, 1600.0);
+    fillClick(clickNormal_, sampleRate_, 1000.0);
 }
 
 bool Engine::pushCommand(CommandSource source, const Command& command) noexcept {
@@ -31,31 +64,54 @@ void Engine::postEvent(EventType type, int pad, float value, std::int64_t positi
     events_.tryPush(e); // dropped if the control thread has fallen behind; never block audio
 }
 
-void Engine::process(float* outL, float* outR, int numFrames) noexcept {
+void Engine::process(float* outL, float* outR, int numFrames, const float* const* padForces) noexcept {
     ScopedNoDenormals noDenormals;
 
     std::fill_n(outL, numFrames, 0.0f);
     std::fill_n(outR, numFrames, 0.0f);
 
+    // Bring the sequencer up to now first, so live playing recorded below lands behind the playhead.
+    if (sequencerPlaying())
+        sequencer_.advanceTo(currentSongPosition());
     drainCommands();
+    updateIdleClock();
 
-    // Render in chunks that end on clock ticks so tick-driven events are sample-accurate.
+    // Render in chunks that end on clock ticks and on sequencer events, so both are
+    // sample-accurate (sequences can run at any speed, so their events fall between ticks).
     int done = 0;
     while (done < numFrames) {
-        const int chunk = std::min(numFrames - done, clock_.framesUntilNextTick());
+        const bool sequencing = sequencerPlaying();
+        if (sequencing)
+            sequencer_.advanceTo(currentSongPosition());
+        int chunk = std::min({numFrames - done, clock_.framesUntilNextTick(), idleClock_.framesUntilNextTick()});
+        if (sequencing && chunk > 0) {
+            const double frames = std::ceil(sequencer_.ticksUntilNextEvent() * clock_.samplesPerTick() - 1e-6);
+            if (frames < static_cast<double>(chunk))
+                chunk = std::max(1, static_cast<int>(frames));
+        }
         if (chunk > 0) {
+            for (int pad = 0; pad < kNumPads; ++pad)
+                pads_.synth.setForce(pad, padForces != nullptr && padForces[pad] != nullptr ? padForces[pad] + done : nullptr);
             renderVoices(outL + done, outR + done, chunk);
             done += chunk;
+            elapsedTicks_ += chunk / clock_.samplesPerTick();
         }
-        std::int64_t tick = 0;
-        if (clock_.advance(chunk, tick))
-            onTick(tick);
+        if (idleClock_.advance(chunk))
+            repeatHeldPads(idleTick_++);
+        if (clock_.advance(chunk))
+            onTick();
     }
 
+    limit(outL, outR, numFrames);
+
     int active = 0;
-    for (const auto& v : voices_)
-        active += v.isActive() ? 1 : 0;
+    for (const Instrument* instrument : rack_)
+        if (instrument != nullptr)
+            active += instrument->activeVoiceCount();
     activeVoices_.store(active, std::memory_order_relaxed);
+    songTickOut_.store(songTick_, std::memory_order_relaxed);
+    songPositionOut_.store(state_ == TransportState::Playing ? currentSongPosition() : sequencer_.songPosition(),
+                           std::memory_order_relaxed);
     blocksProcessed_.fetch_add(1, std::memory_order_release);
 }
 
@@ -68,46 +124,42 @@ void Engine::drainCommands() noexcept {
 
 void Engine::handleCommand(const Command& c) noexcept {
     const bool padValid = c.pad < kNumPads;
+    const bool external = clock_.source() == ClockSource::MidiExternal;
     switch (c.type) {
     case CommandType::NoteOn:
         if (padValid)
-            noteOn(c.pad, c.value);
+            liveNoteOn(c.pad, c.value);
         break;
-
     case CommandType::NoteOff:
-        if (padValid && pads_[c.pad].settings.playMode == PlayMode::Gate)
-            for (auto& v : voices_)
-                if (v.isActive() && v.pad() == c.pad)
-                    v.release();
+        if (padValid)
+            liveNoteOff(c.pad);
         break;
-
     case CommandType::PadPressure:
         if (padValid)
-            for (auto& v : voices_)
-                if (v.isActive() && v.pad() == c.pad)
-                    v.setPressure(c.value);
+            livePressure(c.pad, c.value);
         break;
-
-    case CommandType::AssignSample:
-        if (padValid) {
-            // Stop every voice still reading the old sample: after this command the audio
-            // thread holds no reference to it, which is what lets SampleBank free it.
-            const Sample* old = pads_[c.pad].sample;
-            if (old != nullptr)
-                for (auto& v : voices_)
-                    if (v.sample() == old)
-                        v.kill();
-            pads_[c.pad].sample = c.sample;
-        }
-        break;
-
-    case CommandType::SetPadParam:
+    case CommandType::PadControl:
         if (padValid)
-            applyPadParam(pads_[c.pad].settings, c.param, c.value);
+            liveControl(c.pad, c.control, c.value);
         break;
+    case CommandType::PadRepeat:
+        if (padValid)
+            livePads_[c.pad].repeatTicks = std::max(0, static_cast<int>(c.value));
+        break;
+    case CommandType::PadFreePlay:
+        if (padValid)
+            setFreePlay(c.pad, c.value >= 0.5f);
+        break;
+
+    // After these commands the audio thread holds no reference to the old sample or program, which
+    // is what lets the control thread free it.
+    case CommandType::AssignSample: pads_.sampler.assignSample(c.pad, c.sample); break;
+    case CommandType::SetPadProgram: pads_.synth.setProgram(c.pad, c.program); break;
+    case CommandType::SetPadParam: pads_.setPadParam(c.pad, c.param, c.value); break;
+    case CommandType::SetSong: sequencer_.setSong(c.song); break;
 
     case CommandType::SetTempo:
-        if (clock_.source() == ClockSource::Internal) {
+        if (!external) {
             clock_.setTempo(c.value);
             lastReportedTempo_ = clock_.tempo();
             postEvent(EventType::TempoChanged, 0, static_cast<float>(clock_.tempo()));
@@ -116,21 +168,14 @@ void Engine::handleCommand(const Command& c) noexcept {
 
     case CommandType::SetClockSource: clock_.setSource(c.clockSource); break;
 
-    case CommandType::TransportStart:
-        clock_.start();
-        postEvent(EventType::TransportStarted);
-        break;
-    case CommandType::TransportStop:
-        clock_.stop();
-        postEvent(EventType::TransportStopped);
-        break;
-    case CommandType::TransportContinue:
-        clock_.continuePlayback();
-        postEvent(EventType::TransportStarted);
-        break;
+    case CommandType::Play: play(); break;
+    case CommandType::TogglePause: togglePause(); break;
+    case CommandType::ToggleRecording: setRecording(!recording_); break;
+    case CommandType::SetMetronome: metronomeInPlayback_ = c.value >= 0.5f; break;
+    case CommandType::SetMetronomeLevel: metronomeLevel_ = std::max(0.0f, c.value); break;
 
     case CommandType::MidiClockTick:
-        if (clock_.source() == ClockSource::MidiExternal) {
+        if (external) {
             clock_.onMidiClockTick(c.timestampNs);
             if (std::abs(clock_.tempo() - lastReportedTempo_) >= 0.1) {
                 lastReportedTempo_ = clock_.tempo();
@@ -139,81 +184,331 @@ void Engine::handleCommand(const Command& c) noexcept {
         }
         break;
     case CommandType::MidiStart:
-        if (clock_.source() == ClockSource::MidiExternal) {
-            clock_.start();
-            postEvent(EventType::TransportStarted);
+        if (external) {
+            if (state_ != TransportState::Stopped)
+                stopPlayhead();
+            rewind();
+            startPlayhead(/*allowCountIn*/ false);
         }
         break;
     case CommandType::MidiStop:
-        if (clock_.source() == ClockSource::MidiExternal) {
-            clock_.stop();
-            postEvent(EventType::TransportStopped);
-        }
+        if (external && state_ != TransportState::Stopped)
+            stopPlayhead();
         break;
     case CommandType::MidiContinue:
-        if (clock_.source() == ClockSource::MidiExternal) {
-            clock_.continuePlayback();
-            postEvent(EventType::TransportStarted);
-        }
+        if (external && state_ == TransportState::Stopped)
+            startPlayhead(/*allowCountIn*/ false);
         break;
 
+    case CommandType::StopAllSounds: {
+        const int fade = static_cast<int>(kStopAllFadeSeconds * sampleRate_);
+        for (Instrument* instrument : rack_)
+            if (instrument != nullptr)
+                instrument->fadeOutAll(fade);
+        metronomeVoice_.fadeOut(fade);
+        break;
+    }
     case CommandType::AllNotesOff:
-        for (auto& v : voices_)
-            v.kill();
+        for (Instrument* instrument : rack_)
+            if (instrument != nullptr)
+                instrument->killAll();
+        metronomeVoice_.kill();
         break;
     }
 }
 
-void Engine::noteOn(int pad, float velocity) noexcept {
-    const PadState& state = pads_[pad];
-    if (state.sample == nullptr)
+// --- Transport ----------------------------------------------------------------------------------
+
+void Engine::play() noexcept {
+    // Restarting a moving playhead counts as stopping it, which ends recording.
+    if (state_ != TransportState::Stopped)
+        stopPlayhead();
+    rewind();
+    startPlayhead(/*allowCountIn*/ true);
+}
+
+void Engine::rewind() noexcept {
+    songTick_ = 0;
+    tickPos_ = 0.0;
+    sequencer_.rewind();
+}
+
+void Engine::togglePause() noexcept {
+    if (state_ == TransportState::Stopped)
+        startPlayhead(/*allowCountIn*/ true); // resume from the paused position
+    else
+        stopPlayhead();
+}
+
+void Engine::stopPlayhead() noexcept {
+    if (sequencerPlaying())
+        sequencer_.advanceTo(currentSongPosition());
+    closeRecordedNotes();
+    setRecording(false);
+    sequencer_.stop(); // releases sequenced notes; one-shot sounds keep ringing
+    clock_.stop();
+    setState(TransportState::Stopped);
+}
+
+void Engine::startPlayhead(bool allowCountIn) noexcept {
+    if (allowCountIn && recording_) {
+        countInTick_ = 0;
+        setState(TransportState::CountIn);
+    } else {
+        setState(TransportState::Playing);
+    }
+    clock_.start(); // the first tick fires at the start of this block
+}
+
+void Engine::setState(TransportState state) noexcept {
+    if (state == state_)
+        return;
+    state_ = state;
+    updateFollowSequencer();
+    transportStateOut_.store(state, std::memory_order_relaxed);
+    postEvent(EventType::TransportStateChanged, 0, static_cast<float>(state));
+}
+
+void Engine::setRecording(bool recording) noexcept {
+    if (recording == recording_)
+        return;
+    if (!recording)
+        closeRecordedHands();
+    recording_ = recording;
+    recordingOut_.store(recording, std::memory_order_relaxed);
+    postEvent(EventType::RecordingChanged, 0, recording ? 1.0f : 0.0f);
+}
+
+void Engine::playClick(bool accent) noexcept {
+    Voice::StartParams p;
+    p.sample = accent ? &clickAccent_ : &clickNormal_;
+    p.velocity = 1.0f;
+    p.settings.gain = metronomeLevel_;
+    p.outputSampleRate = sampleRate_;
+    metronomeVoice_.start(p);
+}
+
+void Engine::onTick() noexcept {
+    if (state_ == TransportState::CountIn) {
+        const std::int64_t countInLength = static_cast<std::int64_t>(beatsPerBar_) * kInternalPpqn;
+        if (countInTick_ < countInLength) {
+            if (countInTick_ % kInternalPpqn == 0) {
+                const std::int64_t beat = countInTick_ / kInternalPpqn;
+                playClick(beat == 0);
+                postEvent(EventType::CountInBeat, 0, 0.0f, beat);
+            }
+            repeatHeldPads(countInTick_);
+            ++countInTick_;
+            return;
+        }
+        setState(TransportState::Playing); // count-in done: this tick is the first song tick
+    }
+    if (state_ != TransportState::Playing)
         return;
 
-    // Choke: a pad silences every other pad in the same group (e.g. closed hat chokes open hat).
-    if (const int group = state.settings.chokeGroup; group != 0)
-        for (auto& v : voices_)
-            if (v.isActive() && v.pad() != pad && pads_[v.pad()].settings.chokeGroup == group)
-                v.release();
+    tickPos_ = static_cast<double>(songTick_);
+    if (!sequencer_.running())
+        sequencer_.start(tickPos_);
 
-    Voice::StartParams p;
-    p.sample = state.sample;
-    p.pad = pad;
-    p.velocity = velocity;
-    p.settings = state.settings;
-    p.outputSampleRate = sampleRate_;
-    p.order = ++voiceOrder_;
-    allocateVoice().start(p);
-
-    postEvent(EventType::PadTriggered, pad, velocity);
+    if (songTick_ % kInternalPpqn == 0) {
+        const std::int64_t beat = songTick_ / kInternalPpqn;
+        if (recording_ || metronomeInPlayback_)
+            playClick(beat % beatsPerBar_ == 0);
+        postEvent(EventType::Beat, 0, 0.0f, beat);
+    }
+    sequencer_.advanceTo(tickPos_); // so that a repeat recorded now lands behind the playhead
+    repeatHeldPads(songTick_);
+    ++songTick_;
 }
 
-Voice& Engine::allocateVoice() noexcept {
-    // Prefer a free voice, then the oldest releasing voice, then the oldest voice overall.
-    Voice* oldestReleasing = nullptr;
-    Voice* oldest = &voices_[0];
-    for (auto& v : voices_) {
-        if (!v.isActive())
-            return v;
-        if (v.isReleasing() && (oldestReleasing == nullptr || v.order() < oldestReleasing->order()))
-            oldestReleasing = &v;
-        if (v.order() < oldest->order())
-            oldest = &v;
+// --- Live playing and recording ---------------------------------------------------------------
+
+double Engine::currentSongPosition() const noexcept { return tickPos_ + clock_.tickPhase(); }
+
+void Engine::liveNoteOn(int pad, float velocity) noexcept {
+    LivePad& p = livePads_[pad];
+    if (p.held)
+        endLiveNote(pad);
+    p.held = true;
+    p.velocity = velocity;
+    p.struckAt = elapsedTicks_;
+    playLiveNote(pad, velocity);
+}
+
+void Engine::liveNoteOff(int pad) noexcept {
+    livePads_[pad].held = false;
+    livePads_[pad].pressure = 0.0f;
+    pads_.synth.setValue(pad, ChannelKind::Pressure, 0, 0.0f, NoteSource::Live); // a drum rings on
+    endLiveNote(pad);
+}
+
+void Engine::playLiveNote(int pad, float velocity) noexcept {
+    LivePad& p = livePads_[pad];
+    if (pads_.noteOn(pad, kDefaultPitch, velocity, NoteSource::Live))
+        postEvent(EventType::PadTriggered, pad, velocity);
+    if (recording_ && !p.freePlay && sequencerPlaying() && postRecordEvent(EventType::RecordNoteOn, pad, velocity)) {
+        recordedHeld_ |= 1u << pad;
+        for (int i = 0; i < kNumPadControls; ++i)
+            postRecordEvent(EventType::RecordControl, pad, p.controls[static_cast<std::size_t>(i)], kPadControls[i]);
+        if (p.pressure > 0.0f)
+            postRecordEvent(EventType::RecordPressure, pad, p.pressure);
     }
-    Voice& victim = oldestReleasing != nullptr ? *oldestReleasing : *oldest;
-    victim.kill();
-    return victim;
+}
+
+void Engine::endLiveNote(int pad) noexcept {
+    pads_.noteOff(pad, kDefaultPitch, NoteSource::Live);
+    if (isRecorded(pad)) {
+        recordedHeld_ &= ~(1u << pad);
+        postRecordEvent(EventType::RecordNoteOff, pad, 0.0f);
+    }
+}
+
+void Engine::livePressure(int pad, float pressure) noexcept {
+    livePads_[pad].pressure = pressure;
+    pads_.setValue(pad, ChannelKind::Pressure, 0, pressure, NoteSource::Live);
+    if (recording_ && sequencerPlaying() && isRecorded(pad))
+        postRecordEvent(EventType::RecordPressure, pad, pressure);
+}
+
+void Engine::liveControl(int pad, int control, float value) noexcept {
+    const auto* known = std::find(std::begin(kPadControls), std::end(kPadControls), control);
+    if (known == std::end(kPadControls))
+        return;
+    // 0 means "not set" to the sequencer, so the lowest value is just above it.
+    const float lowest = control == kHandAmountControl ? 0.0f : control == kReleaseTimeControl ? 0.01f : 0.001f;
+    value = std::clamp(value, lowest, 1.0f);
+    LivePad& p = livePads_[pad];
+    p.controls[static_cast<std::size_t>(known - std::begin(kPadControls))] = value;
+    pads_.setValue(pad, ChannelKind::Control, control, value, NoteSource::Live);
+    if (recording_ && sequencerPlaying() && (isHandControl(control) ? !p.freePlay : isRecorded(pad)))
+        postRecordEvent(EventType::RecordControl, pad, value, control);
+}
+
+void Engine::setFreePlay(int pad, bool freePlay) noexcept {
+    LivePad& p = livePads_[pad];
+    if (p.freePlay == freePlay)
+        return;
+    p.freePlay = freePlay;
+    updateFollowSequencer();
+    if (!freePlay)
+        return;
+    pads_.sampler.releasePad(pad, NoteSource::Sequencer);
+    if (isRecorded(pad)) {
+        recordedHeld_ &= ~(1u << pad);
+        postRecordEvent(EventType::RecordNoteOff, pad, 0.0f);
+    }
+}
+
+void Engine::repeatHeldPads(std::int64_t gridTick) noexcept {
+    for (int pad = 0; pad < kNumPads; ++pad) {
+        LivePad& p = livePads_[pad];
+        if (!p.held || p.repeatTicks <= 0 || gridTick % p.repeatTicks != 0 ||
+            elapsedTicks_ - p.struckAt < 0.5 * p.repeatTicks)
+            continue;
+        endLiveNote(pad);
+        playLiveNote(pad, p.velocity);
+    }
+}
+
+// With the playhead stopped there is no song time to line repeats up with, so the first pad held
+// starts a clock of its own.
+void Engine::updateIdleClock() noexcept {
+    const bool wanted = state_ == TransportState::Stopped &&
+                        std::any_of(livePads_.begin(), livePads_.end(), [](const LivePad& p) { return p.held; });
+    if (wanted)
+        idleClock_.setTempo(clock_.tempo());
+    if (wanted == idleClock_.isRunning())
+        return;
+    if (wanted) {
+        idleTick_ = 0;
+        idleClock_.start();
+    } else {
+        idleClock_.stop();
+    }
+}
+
+// Notes still held when the playhead stops end there, so every recorded note gets its end.
+void Engine::closeRecordedNotes() noexcept {
+    for (int pad = 0; pad < kNumPads; ++pad)
+        if ((recordedHeld_ & (1u << pad)) != 0)
+            postRecordEvent(EventType::RecordNoteOff, pad, 0.0f);
+    recordedHeld_ = 0;
+}
+
+// A hand still resting when recording ends is lifted there, or it would dampen the pad for ever.
+void Engine::closeRecordedHands() noexcept {
+    if (!sequencerPlaying())
+        return;
+    const auto amount = static_cast<std::size_t>(
+        std::find(std::begin(kPadControls), std::end(kPadControls), kHandAmountControl) - std::begin(kPadControls));
+    for (int pad = 0; pad < kNumPads; ++pad)
+        if (const LivePad& p = livePads_[pad]; !p.freePlay && p.controls[amount] > 0.0f)
+            postRecordEvent(EventType::RecordControl, pad, 0.0f, kHandAmountControl);
+}
+
+// What the sequencer last did with a pad's hand, side and pressure only counts while it plays.
+void Engine::updateFollowSequencer() noexcept {
+    for (int pad = 0; pad < kNumPads; ++pad)
+        pads_.synth.setFollowSequencer(pad, state_ == TransportState::Playing && !livePads_[pad].freePlay);
+}
+
+bool Engine::postRecordEvent(EventType type, int pad, float value, int control) noexcept {
+    Sequencer::RecordPosition where;
+    if (!sequencer_.recordPosition(where))
+        return false;
+    EngineEvent e;
+    e.type = type;
+    e.pad = static_cast<std::uint8_t>(pad);
+    e.control = static_cast<std::uint8_t>(control);
+    e.value = value;
+    e.position = where.tick;
+    e.id = where.sequenceId;
+    e.reverse = where.reverse;
+    return events_.tryPush(e);
+}
+
+// --- Sequencer output ---------------------------------------------------------------------------
+
+void Engine::sequencerNoteOn(int instrument, int lane, float pitch, float velocity) noexcept {
+    if (instrument < 0 || instrument >= kMaxInstruments || rack_[instrument] == nullptr)
+        return;
+    if (instrument == 0 && lane >= 0 && lane < kNumPads && livePads_[lane].freePlay)
+        return;
+    if (rack_[instrument]->noteOn(lane, pitch, velocity, NoteSource::Sequencer) && instrument == 0)
+        postEvent(EventType::PadTriggered, lane, velocity);
+}
+
+void Engine::sequencerNoteOff(int instrument, int lane, float pitch) noexcept {
+    if (instrument >= 0 && instrument < kMaxInstruments && rack_[instrument] != nullptr)
+        rack_[instrument]->noteOff(lane, pitch, NoteSource::Sequencer);
+}
+
+void Engine::sequencerValue(int instrument, int lane, ChannelKind kind, int control, float value) noexcept {
+    if (instrument >= 0 && instrument < kMaxInstruments && rack_[instrument] != nullptr)
+        rack_[instrument]->setValue(lane, kind, control, value, NoteSource::Sequencer);
+}
+
+// Many sounds at once (e.g. a fast note repeat that rings out) can add up to more than full scale,
+// which would distort harshly. This turns the output down just enough, and leaves it untouched
+// the rest of the time.
+void Engine::limit(float* outL, float* outR, int numFrames) noexcept {
+    const auto recovery = static_cast<float>(1.0 / (kLimiterRecoverySeconds * sampleRate_));
+    for (int i = 0; i < numFrames; ++i) {
+        const float peak = std::max(std::abs(outL[i]), std::abs(outR[i]));
+        limiterGain_ = std::min(1.0f, limiterGain_ + recovery);
+        if (peak * limiterGain_ > 1.0f)
+            limiterGain_ = 1.0f / peak;
+        outL[i] *= limiterGain_;
+        outR[i] *= limiterGain_;
+    }
 }
 
 void Engine::renderVoices(float* outL, float* outR, int numFrames) noexcept {
-    for (auto& v : voices_)
-        if (v.isActive())
-            v.render(outL, outR, numFrames);
-}
-
-void Engine::onTick(std::int64_t tick) noexcept {
-    // Sequencer steps and MIDI clock output will be driven from here.
-    if (tick % kInternalPpqn == 0)
-        postEvent(EventType::Beat, 0, 0.0f, tick / kInternalPpqn);
+    for (Instrument* instrument : rack_)
+        if (instrument != nullptr)
+            instrument->render(outL, outR, numFrames);
+    if (metronomeVoice_.isActive())
+        metronomeVoice_.render(outL, outR, numFrames);
 }
 
 } // namespace totem

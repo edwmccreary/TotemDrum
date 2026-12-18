@@ -7,7 +7,7 @@ namespace totem {
 
 enum class PlayMode : std::uint8_t {
     OneShot, // plays to the end of the sample regardless of note-off
-    Gate,    // note-off starts the release
+    Gate,    // note-off starts the release, whose length the player controls (see Sampler)
 };
 
 enum class PadParam : std::uint8_t {
@@ -27,11 +27,11 @@ struct PadSettings {
     float pan = 0.0f;
     float tuneSemitones = 0.0f;
     float attackMs = 0.0f;
-    float releaseMs = 30.0f;
+    float releaseMs = 600.0f;
     float velocitySensitivity = 1.0f;
     float pressureToGain = 0.0f;
     int chokeGroup = 0;
-    PlayMode playMode = PlayMode::OneShot;
+    PlayMode playMode = PlayMode::Gate;
 };
 
 inline void applyPadParam(PadSettings& s, PadParam param, float v) noexcept {

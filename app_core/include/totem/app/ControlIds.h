@@ -4,15 +4,27 @@
 
 // Logical IDs for front-panel controls and LEDs. Both the simulated and real control
 // surfaces report/accept these, so app logic never depends on physical wiring.
-// Placeholder set: extend as the panel design is finalised.
+// Extend as the panel design is finalised.
 namespace totem::app::ids {
 
 // Buttons
-inline constexpr std::uint16_t kButtonPlay = 0;
-inline constexpr std::uint16_t kButtonStop = 1;
+inline constexpr std::uint16_t kButtonPlay = 0;   // start the playhead from the beginning
+inline constexpr std::uint16_t kButtonPause = 1;  // pause/resume; hold 1 s to stop all sounds
+inline constexpr std::uint16_t kButtonRecord = 2; // toggle recording
+inline constexpr std::uint16_t kButtonUndo = 3;   // undo the last recording
+
+inline constexpr std::uint16_t kButtonPadBase = 16;      // pad buttons 1-8: kButtonPadBase + 0..7
+inline constexpr std::uint16_t kButtonFunctionBase = 32; // function buttons 1-5: kButtonFunctionBase + 0..4
+inline constexpr std::uint16_t kButtonRepeat = kButtonFunctionBase + 0; // F1: note repeat on/off
+inline constexpr std::uint16_t kButtonPitch = kButtonFunctionBase + 2;  // F3: hold, then slide to set a pad's pitch
+
+// Encoders (value = steps, +/-)
+inline constexpr std::uint16_t kEncoderJog = 0;
 
 // LEDs
 inline constexpr std::uint16_t kLedBeat = 0;
+inline constexpr std::uint16_t kLedPlay = 1;
+inline constexpr std::uint16_t kLedRecord = 2;
 inline constexpr std::uint16_t kLedPadBase = 16; // kLedPadBase + pad index
 
 } // namespace totem::app::ids

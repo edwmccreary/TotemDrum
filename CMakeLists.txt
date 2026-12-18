@@ -36,6 +36,7 @@ add_subdirectory(platform)   # audio + MIDI device I/O (RtAudio / RtMidi)
 add_subdirectory(hal)        # hardware abstraction: buttons, knobs, sliders, pads, LEDs
 add_subdirectory(app_core)   # shared application logic used by every app
 add_subdirectory(apps)       # test_app (desktop) and pi_app (hardware)
+add_subdirectory(tools)      # synth speed test and WAV demos
 
 if(TOTEM_BUILD_TESTS)
     enable_testing()

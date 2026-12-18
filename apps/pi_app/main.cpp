@@ -55,7 +55,7 @@ int main(int argc, char** argv) {
     else
         std::printf("MIDI in: %s\n", error.c_str());
 
-    app::loadKit(machine, options, static_cast<int>(audio.sampleRate()));
+    app::loadKit(machine, options);
 
     // Control loop: poll the panel every millisecond.
     while (!g_quit) {

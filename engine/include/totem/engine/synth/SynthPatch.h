@@ -1,0 +1,145 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace totem {
+
+// A percussion instrument drawn as a diagram: nodes (things that sense, strike, vibrate or shape
+// sound) and the links between them. This is the editable description, for the control thread and
+// the GUI. compilePatch() turns it into the SynthProgram that the audio thread plays.
+//
+// What can be linked to what:
+//   Trigger  a strike sets something off        (Strike -> Striker, Noise, Envelope)
+//   Control  a changing value moves a setting   (Finger position -> any setting of any node)
+//   Contact  something touches something        (Striker, Muting Hand, Force Input -> Head, Bar)
+//   Sound    audio                              (Head -> Tube -> Output)
+// Links may not form a circle.
+
+inline constexpr int kMaxPatchNodes = 16;
+inline constexpr int kMaxPatchLinks = 48;
+inline constexpr int kMaxNodeParams = 8; // one per touch pad strip
+inline constexpr int kMaxNodeOutputs = 2;
+inline constexpr int kMaxContacts = 4; // things touching one Head or Bar
+
+enum class NodeType : std::uint8_t {
+    // What the player does
+    Strike,      // a hit on the pad, with its velocity
+    Finger,      // the striking finger: position on the strip and contact size
+    RestingHand, // the other fingers lying on the strip
+    Pressure,
+    Side, // side to side motion
+    // Moving values
+    Random, // a new value at every strike
+    Lfo,
+    Envelope,
+    // Things that touch
+    Striker,    // a hand, stick or mallet thrown at a Head or Bar
+    MutingHand, // a hand that dampens it
+    ForceInput, // a measured force, e.g. from an electronic mallet
+    // Things that vibrate or make noise
+    Head, // drum skin
+    Bar,  // marimba bar
+    Tube, // air in a tube, drum shell or cavity
+    Noise,
+    // Sound shaping
+    Filter,
+    Drive,
+    Output,
+    Count
+};
+
+enum class PortKind : std::uint8_t { Trigger, Control, Contact, Sound };
+
+struct ParamInfo {
+    const char* name;
+    const char* unit;
+    float min;
+    float max;
+    float initial;
+    bool logarithmic;
+
+    // Settings are stored, and moved by links, as 0..1 ("normalised").
+    float toValue(float normalised) const noexcept;
+    float toNormalised(float value) const noexcept;
+};
+
+struct OutputInfo {
+    const char* name;
+    PortKind kind;
+};
+
+struct NodeInfo {
+    const char* name;
+    std::span<const ParamInfo> params;
+    std::span<const OutputInfo> outputs;
+    bool triggerIn = false;
+    bool contactIn = false;
+    bool soundIn = false;
+};
+
+const NodeInfo& nodeInfo(NodeType type) noexcept;
+
+struct PatchNode {
+    std::uint16_t id = 0;
+    NodeType type{};
+    std::array<float, kMaxNodeParams> params{}; // normalised
+    float x = 0.0f;                             // place in the diagram, 0..1
+    float y = 0.0f;
+};
+
+struct PatchLink {
+    std::uint16_t from = 0;
+    std::uint8_t fromOutput = 0;
+    std::uint16_t to = 0;
+    std::uint8_t toParam = 0; // Control links only: the setting it moves
+    // Control: how far the setting moves (normalised, -1..1). Sound: gain. Trigger: strength.
+    float amount = 1.0f;
+};
+
+struct SynthPatch {
+    std::string name;
+    std::vector<PatchNode> nodes;
+    std::vector<PatchLink> links;
+
+    // Adds a node with its initial settings. Returns its id, or 0 if the patch is full.
+    std::uint16_t addNode(NodeType type, float x = 0.0f, float y = 0.0f);
+    void removeNode(std::uint16_t id); // and its links
+    PatchNode* findNode(std::uint16_t id) noexcept;
+    const PatchNode* findNode(std::uint16_t id) const noexcept;
+    const PatchNode* findType(NodeType type) const noexcept; // the first one
+
+    // A setting in its real unit (Hz, s, ...).
+    void set(std::uint16_t id, int param, float value);
+    float get(std::uint16_t id, int param) const;
+
+    // Adds the link if it is allowed. Otherwise returns false and says why.
+    bool connect(const PatchLink& link, std::string& error);
+};
+
+// Whether `link` may be added to `patch`.
+bool canConnect(const SynthPatch& patch, const PatchLink& link, std::string& error);
+
+// Setting numbers.
+namespace param {
+namespace lfo { enum { Rate }; }
+namespace envelope { enum { Attack, Decay }; }
+namespace striker { enum { Hardness, Weight, Position, Width, Damping, Speed, Edge }; }
+namespace hand { enum { Position, Amount, Width }; }
+namespace force { enum { Strength, Position, Width }; }
+namespace body { enum { Pitch, Decay, HighDamping, Weight, Centre, Overtones, Tension, Glide }; } // Head and Bar
+namespace tube { enum { Pitch, Decay, Overtones, Shape, FollowPitch }; }
+namespace noise { enum { Attack, Decay, Tone, Focus }; }
+namespace filter { enum { Cutoff, Resonance, Shape }; }
+namespace drive { enum { Amount }; }
+namespace output { enum { Level, Pan }; }
+} // namespace param
+
+// --- Ready-made instruments ---
+SynthPatch makeHandDrum();
+SynthPatch makeMarimba(); // pad pitch 0 = C4
+
+} // namespace totem
