@@ -18,8 +18,7 @@ std::vector<std::int64_t> runClock(Clock& clock, int totalFrames, int blockSize)
         while (done < blockSize) {
             const int chunk = std::min(blockSize - done, clock.framesUntilNextTick());
             done += chunk;
-            std::int64_t tick = 0;
-            if (clock.advance(chunk, tick))
+            if (clock.advance(chunk))
                 tickFrames.push_back(frame + done);
         }
         frame += blockSize;

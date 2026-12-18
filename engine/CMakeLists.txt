@@ -1,9 +1,20 @@
 add_library(totem_engine STATIC
     src/Clock.cpp
+    src/CompiledSong.cpp
     src/Engine.cpp
     src/SampleBank.cpp
     src/SampleLoader.cpp
-    src/Voice.cpp)
+    src/Sampler.cpp
+    src/Sequencer.cpp
+    src/Song.cpp
+    src/Voice.cpp
+    src/synth/ModalBody.cpp
+    src/synth/ModeTable.cpp
+    src/synth/Nodes.cpp
+    src/synth/PercussionSynth.cpp
+    src/synth/Presets.cpp
+    src/synth/SynthPatch.cpp
+    src/synth/SynthProgram.cpp)
 add_library(totem::engine ALIAS totem_engine)
 
 target_include_directories(totem_engine PUBLIC include)

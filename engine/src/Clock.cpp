@@ -38,13 +38,10 @@ void Clock::setSource(ClockSource source) noexcept {
 
 void Clock::start() noexcept {
     running_ = true;
-    nextTick_ = 0;
-    samplesToNextTick_ = 0.0; // tick 0 fires immediately
+    samplesToNextTick_ = 0.0; // first tick fires immediately
 }
 
 void Clock::stop() noexcept { running_ = false; }
-
-void Clock::continuePlayback() noexcept { running_ = true; }
 
 int Clock::framesUntilNextTick() const noexcept {
     if (!running_)
@@ -54,13 +51,18 @@ int Clock::framesUntilNextTick() const noexcept {
     return static_cast<int>(std::ceil(samplesToNextTick_));
 }
 
-bool Clock::advance(int frames, std::int64_t& tickIndex) noexcept {
+double Clock::tickPhase() const noexcept {
+    if (!running_ || samplesPerTick_ <= 0.0)
+        return 0.0;
+    return std::clamp(1.0 - samplesToNextTick_ / samplesPerTick_, 0.0, 1.0);
+}
+
+bool Clock::advance(int frames) noexcept {
     if (!running_)
         return false;
     samplesToNextTick_ -= frames;
     if (samplesToNextTick_ > 0.0)
         return false;
-    tickIndex = nextTick_++;
     samplesToNextTick_ += samplesPerTick_;
     return true;
 }

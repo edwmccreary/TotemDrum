@@ -13,6 +13,8 @@ constexpr double kPressureSmoothingSeconds = 0.005;
 void Voice::start(const StartParams& p) noexcept {
     sample_ = p.sample;
     pad_ = p.pad;
+    pitch_ = p.pitch;
+    source_ = p.source;
     order_ = p.order;
     if (sample_ == nullptr || sample_->numFrames <= 0) {
         kill();
@@ -23,7 +25,7 @@ void Voice::start(const StartParams& p) noexcept {
     const double sr = p.outputSampleRate;
 
     position_ = 0.0;
-    increment_ = (sample_->sampleRate / sr) * std::pow(2.0, s.tuneSemitones / 12.0);
+    increment_ = (sample_->sampleRate / sr) * std::pow(2.0, (s.tuneSemitones + p.pitch - kDefaultPitch) / 12.0);
 
     const float velocity = std::clamp(p.velocity, 0.0f, 1.0f);
     const float velocityGain = 1.0f - s.velocitySensitivity + s.velocitySensitivity * velocity;
@@ -43,6 +45,8 @@ void Voice::start(const StartParams& p) noexcept {
     }
     releaseStep_ = static_cast<float>(1.0 / std::max(1.0, s.releaseMs * 0.001 * sr));
 
+    dampStep_ = 0.0f;
+
     pressureAmount_ = s.pressureToGain;
     pressure_ = pressureTarget_ = velocity;
     pressureCoeff_ = static_cast<float>(1.0 - std::exp(-1.0 / (kPressureSmoothingSeconds * sr)));
@@ -51,6 +55,13 @@ void Voice::start(const StartParams& p) noexcept {
 void Voice::release() noexcept {
     if (stage_ != Stage::Off)
         stage_ = Stage::Release;
+}
+
+void Voice::fadeOut(int samples) noexcept {
+    if (stage_ == Stage::Off)
+        return;
+    releaseStep_ = std::max(releaseStep_, 1.0f / static_cast<float>(std::max(1, samples)));
+    stage_ = Stage::Release;
 }
 
 void Voice::kill() noexcept {
@@ -85,8 +96,9 @@ void Voice::render(float* outL, float* outR, int numFrames) noexcept {
                 stage_ = Stage::Sustain;
             }
             break;
+        case Stage::Sustain:
         case Stage::Release:
-            env_ -= releaseStep_;
+            env_ -= stage_ == Stage::Release ? releaseStep_ : dampStep_;
             if (env_ <= 0.0f) {
                 kill();
                 return;

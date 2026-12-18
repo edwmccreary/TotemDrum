@@ -1,0 +1,224 @@
+#include "totem/engine/synth/SynthPatch.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace totem {
+
+namespace {
+
+constexpr bool kLog = true;
+constexpr bool kLinear = false;
+
+constexpr OutputInfo kStrikeOut[] = {{"Hit", PortKind::Trigger}, {"Velocity", PortKind::Control}};
+constexpr OutputInfo kFingerOut[] = {{"Position", PortKind::Control}, {"Size", PortKind::Control}};
+constexpr OutputInfo kRestingOut[] = {{"Position", PortKind::Control}, {"Amount", PortKind::Control}};
+constexpr OutputInfo kValueOut[] = {{"Value", PortKind::Control}};
+constexpr OutputInfo kContactOut[] = {{"Contact", PortKind::Contact}};
+constexpr OutputInfo kSoundOut[] = {{"Sound", PortKind::Sound}};
+constexpr OutputInfo kHeadOut[] = {{"Sound", PortKind::Sound}, {"Air", PortKind::Sound}};
+
+constexpr ParamInfo kLfoParams[] = {{"Rate", "Hz", 0.05f, 30.0f, 5.0f, kLog}};
+constexpr ParamInfo kEnvelopeParams[] = {{"Attack", "ms", 0.1f, 2000.0f, 1.0f, kLog},
+                                         {"Decay", "ms", 5.0f, 10000.0f, 300.0f, kLog}};
+constexpr ParamInfo kStrikerParams[] = {{"Hardness", "", 0.0f, 1.0f, 0.4f, kLinear},
+                                        {"Weight", "g", 1.0f, 300.0f, 8.0f, kLog},
+                                        {"Position", "", 0.0f, 1.0f, 0.3f, kLinear},
+                                        {"Width", "", 0.0f, 0.6f, 0.1f, kLinear},
+                                        {"Damping", "", 0.0f, 1.0f, 0.4f, kLinear},
+                                        {"Speed", "m/s", 0.5f, 10.0f, 4.0f, kLog},
+                                        {"Edge", "", 0.0f, 1.0f, 0.0f, kLinear}}; // harder and narrower away from the centre
+constexpr ParamInfo kHandParams[] = {{"Position", "", 0.0f, 1.0f, 0.5f, kLinear},
+                                     {"Amount", "", 0.0f, 1.0f, 0.0f, kLinear},
+                                     {"Width", "", 0.0f, 0.6f, 0.15f, kLinear}};
+constexpr ParamInfo kForceParams[] = {{"Strength", "x", 0.01f, 10.0f, 1.0f, kLog},
+                                      {"Position", "", 0.0f, 1.0f, 0.3f, kLinear},
+                                      {"Width", "", 0.0f, 0.6f, 0.05f, kLinear}};
+constexpr ParamInfo kHeadParams[] = {{"Pitch", "Hz", 30.0f, 1200.0f, 110.0f, kLog},
+                                     {"Decay", "s", 0.05f, 20.0f, 1.0f, kLog},
+                                     {"High damping", "", 0.0f, 1.0f, 0.5f, kLinear},
+                                     {"Weight", "g", 5.0f, 500.0f, 150.0f, kLog},
+                                     {"Centre", "", 0.0f, 1.0f, 0.5f, kLinear},
+                                     {"Overtones", "", 0.0f, 1.0f, 0.0f, kLinear},
+                                     {"Tension", "st", 0.0f, 12.0f, 1.0f, kLinear},
+                                     {"Glide", "ms", 5.0f, 500.0f, 60.0f, kLog}};
+constexpr ParamInfo kBarParams[] = {{"Pitch", "Hz", 50.0f, 4000.0f, 261.63f, kLog},
+                                    {"Decay", "s", 0.05f, 20.0f, 1.5f, kLog},
+                                    {"High damping", "", 0.0f, 1.0f, 0.5f, kLinear},
+                                    {"Weight", "g", 5.0f, 1000.0f, 150.0f, kLog},
+                                    {"Centre", "", 0.0f, 1.0f, 0.5f, kLinear},
+                                    {"Tuning", "", 0.0f, 1.0f, 1.0f, kLinear}};
+constexpr ParamInfo kTubeParams[] = {{"Pitch", "Hz", 30.0f, 4000.0f, 80.0f, kLog},
+                                     {"Decay", "s", 0.01f, 5.0f, 0.3f, kLog},
+                                     {"Overtones", "", 0.0f, 1.0f, 0.2f, kLinear},
+                                     {"Shape", "", 0.0f, 1.0f, 0.0f, kLinear}, // 0 closed at one end .. 1 open
+                                     {"Follow pitch", "", 0.0f, 1.0f, 0.0f, kLinear}};
+constexpr ParamInfo kNoiseParams[] = {{"Attack", "ms", 0.1f, 200.0f, 0.3f, kLog},
+                                      {"Decay", "ms", 1.0f, 5000.0f, 20.0f, kLog},
+                                      {"Tone", "Hz", 100.0f, 16000.0f, 3000.0f, kLog},
+                                      {"Focus", "", 0.0f, 1.0f, 0.2f, kLinear}};
+constexpr ParamInfo kFilterParams[] = {{"Cutoff", "Hz", 20.0f, 18000.0f, 2000.0f, kLog},
+                                       {"Resonance", "", 0.0f, 1.0f, 0.2f, kLinear},
+                                       {"Shape", "", 0.0f, 1.0f, 0.0f, kLinear}}; // 0 low, 0.5 band, 1 high pass
+constexpr ParamInfo kDriveParams[] = {{"Amount", "dB", 0.0f, 48.0f, 6.0f, kLinear}};
+constexpr ParamInfo kOutputParams[] = {{"Level", "dB", -60.0f, 24.0f, -6.0f, kLinear},
+                                       {"Pan", "", -1.0f, 1.0f, 0.0f, kLinear}};
+
+// In the order of NodeType: name, settings, outputs, then inputs (trigger, contact, sound).
+const NodeInfo kNodes[] = {
+    {"Strike", {}, kStrikeOut},
+    {"Finger", {}, kFingerOut},
+    {"Resting Hand", {}, kRestingOut},
+    {"Pressure", {}, kValueOut},
+    {"Side Motion", {}, kValueOut},
+    {"Random", {}, kValueOut},
+    {"LFO", kLfoParams, kValueOut},
+    {"Envelope", kEnvelopeParams, kValueOut, true},
+    {"Striker", kStrikerParams, kContactOut, true},
+    {"Muting Hand", kHandParams, kContactOut},
+    {"Force Input", kForceParams, kContactOut},
+    {"Head", kHeadParams, kHeadOut, false, true, true},
+    {"Bar", kBarParams, kHeadOut, false, true, true},
+    {"Tube", kTubeParams, kSoundOut, false, false, true},
+    {"Noise", kNoiseParams, kSoundOut, true},
+    {"Filter", kFilterParams, kSoundOut, false, false, true},
+    {"Drive", kDriveParams, kSoundOut, false, false, true},
+    {"Output", kOutputParams, {}, false, false, true},
+};
+static_assert(std::size(kNodes) == static_cast<std::size_t>(NodeType::Count));
+
+// True if `to` can be reached from `from` by following links.
+bool reaches(const SynthPatch& patch, std::uint16_t from, std::uint16_t to, int depth = 0) {
+    if (from == to)
+        return true;
+    if (depth > kMaxPatchNodes)
+        return false;
+    return std::any_of(patch.links.begin(), patch.links.end(), [&](const PatchLink& l) {
+        return l.from == from && reaches(patch, l.to, to, depth + 1);
+    });
+}
+
+} // namespace
+
+float ParamInfo::toValue(float normalised) const noexcept {
+    const float n = std::clamp(normalised, 0.0f, 1.0f);
+    return logarithmic ? min * std::pow(max / min, n) : min + (max - min) * n;
+}
+
+float ParamInfo::toNormalised(float value) const noexcept {
+    const float v = std::clamp(value, min, max);
+    return logarithmic ? std::log(v / min) / std::log(max / min) : (v - min) / (max - min);
+}
+
+const NodeInfo& nodeInfo(NodeType type) noexcept { return kNodes[static_cast<std::size_t>(type)]; }
+
+std::uint16_t SynthPatch::addNode(NodeType type, float x, float y) {
+    if (nodes.size() >= kMaxPatchNodes)
+        return 0;
+    PatchNode node;
+    node.id = 1;
+    for (const PatchNode& n : nodes)
+        node.id = std::max(node.id, static_cast<std::uint16_t>(n.id + 1));
+    node.type = type;
+    node.x = x;
+    node.y = y;
+    const auto params = nodeInfo(type).params;
+    for (std::size_t i = 0; i < params.size(); ++i)
+        node.params[i] = params[i].toNormalised(params[i].initial);
+    nodes.push_back(node);
+    return node.id;
+}
+
+void SynthPatch::removeNode(std::uint16_t id) {
+    std::erase_if(nodes, [id](const PatchNode& n) { return n.id == id; });
+    std::erase_if(links, [id](const PatchLink& l) { return l.from == id || l.to == id; });
+}
+
+PatchNode* SynthPatch::findNode(std::uint16_t id) noexcept {
+    const auto it = std::find_if(nodes.begin(), nodes.end(), [id](const PatchNode& n) { return n.id == id; });
+    return it != nodes.end() ? &*it : nullptr;
+}
+
+const PatchNode* SynthPatch::findNode(std::uint16_t id) const noexcept {
+    return const_cast<SynthPatch*>(this)->findNode(id);
+}
+
+const PatchNode* SynthPatch::findType(NodeType type) const noexcept {
+    const auto it = std::find_if(nodes.begin(), nodes.end(), [type](const PatchNode& n) { return n.type == type; });
+    return it != nodes.end() ? &*it : nullptr;
+}
+
+void SynthPatch::set(std::uint16_t id, int param, float value) {
+    PatchNode* node = findNode(id);
+    if (node != nullptr && param >= 0 && param < static_cast<int>(nodeInfo(node->type).params.size()))
+        node->params[static_cast<std::size_t>(param)] =
+            nodeInfo(node->type).params[static_cast<std::size_t>(param)].toNormalised(value);
+}
+
+float SynthPatch::get(std::uint16_t id, int param) const {
+    const PatchNode* node = findNode(id);
+    if (node == nullptr || param < 0 || param >= static_cast<int>(nodeInfo(node->type).params.size()))
+        return 0.0f;
+    return nodeInfo(node->type).params[static_cast<std::size_t>(param)].toValue(
+        node->params[static_cast<std::size_t>(param)]);
+}
+
+bool SynthPatch::connect(const PatchLink& link, std::string& error) {
+    if (!canConnect(*this, link, error))
+        return false;
+    links.push_back(link);
+    return true;
+}
+
+bool canConnect(const SynthPatch& patch, const PatchLink& link, std::string& error) {
+    auto refuse = [&error](std::string why) {
+        error = std::move(why);
+        return false;
+    };
+    const PatchNode* from = patch.findNode(link.from);
+    const PatchNode* to = patch.findNode(link.to);
+    if (from == nullptr || to == nullptr)
+        return refuse("There is no such node");
+    const NodeInfo& source = nodeInfo(from->type);
+    const NodeInfo& target = nodeInfo(to->type);
+    if (link.fromOutput >= source.outputs.size())
+        return refuse(std::string(source.name) + " has no such output");
+    if (patch.links.size() >= kMaxPatchLinks)
+        return refuse("The instrument has too many links");
+
+    const PortKind kind = source.outputs[link.fromOutput].kind;
+    switch (kind) {
+    case PortKind::Trigger:
+        if (!target.triggerIn)
+            return refuse(std::string(target.name) + " can't be triggered by a hit");
+        break;
+    case PortKind::Control:
+        if (link.toParam >= target.params.size())
+            return refuse(std::string(target.name) + " has no such setting");
+        break;
+    case PortKind::Sound:
+        if (!target.soundIn)
+            return refuse(std::string(target.name) + " has no sound input");
+        break;
+    case PortKind::Contact:
+        if (!target.contactIn)
+            return refuse(std::string(source.name) + " can only touch a Head or a Bar");
+        if (std::any_of(patch.links.begin(), patch.links.end(), [&](const PatchLink& l) { return l.from == link.from; }))
+            return refuse(std::string(source.name) + " already touches something");
+        if (std::count_if(patch.links.begin(), patch.links.end(), [&](const PatchLink& l) {
+                const PatchNode* n = patch.findNode(l.from);
+                return l.to == link.to && n != nullptr && nodeInfo(n->type).outputs[l.fromOutput].kind == PortKind::Contact;
+            }) >= kMaxContacts)
+            return refuse("Too many things touch this " + std::string(target.name));
+        break;
+    }
+    for (const PatchLink& l : patch.links)
+        if (l.from == link.from && l.fromOutput == link.fromOutput && l.to == link.to &&
+            (kind != PortKind::Control || l.toParam == link.toParam))
+            return refuse("These are already linked");
+    if (reaches(patch, link.to, link.from))
+        return refuse("Links can't form a circle");
+    return true;
+}
+
+} // namespace totem

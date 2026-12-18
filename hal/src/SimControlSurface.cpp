@@ -2,6 +2,17 @@
 
 namespace totem::hal {
 
+SimControlSurface::SimControlSurface() {
+    for (int pad = 0; pad < kNumTouchPads; ++pad)
+        trackers_[pad] = TouchTracker(pad);
+}
+
+void SimControlSurface::setStrip(int pad, const StripFrame& frame) {
+    std::lock_guard lock(mutex_);
+    if (pad >= 0 && pad < kNumTouchPads)
+        trackers_[pad].update(frame, pending_);
+}
+
 void SimControlSurface::poll(std::vector<ControlEvent>& out) {
     std::lock_guard lock(mutex_);
     out.insert(out.end(), pending_.begin(), pending_.end());

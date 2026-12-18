@@ -1,0 +1,493 @@
+#include "Nodes.h"
+
+#include <cmath>
+
+namespace totem::synth {
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr float kVelocityCurve = 1.4f; // soft playing stays soft
+constexpr float kSixtyDb = 6.9077553f;
+
+// --- Striker constants ---
+constexpr float kExponent = 2.5f;          // push = stiffness * compression^2.5, as for felt and flesh
+constexpr float kSoftContact = 0.012f;     // seconds a 1 m/s strike touches, hardness 0
+constexpr float kHardContact = 0.0002f;    // hardness 1
+constexpr double kLongestContact = 0.040;  // then the hand lets go
+constexpr double kLetGo = 0.005;
+constexpr float kLeft = 0.0005f;           // metres away: it won't come back
+
+// Half of (contact time * speed / deepest compression) for that exponent: an integral with this
+// closed form.
+float contactIntegral() {
+    static const float value = [] {
+        const double a = 1.0 / (kExponent + 1.0);
+        return static_cast<float>(a * std::tgamma(a) * std::sqrt(kPi) / std::tgamma(a + 0.5));
+    }();
+    return value;
+}
+
+float randomValue(std::uint32_t& state) noexcept { // -1..1
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return static_cast<float>(static_cast<std::int32_t>(state)) * (1.0f / 2147483648.0f);
+}
+
+// State variable filter that stays stable while it is being moved.
+struct Svf {
+    float g = 0.1f, k = 1.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+    float s1 = 0.0f, s2 = 0.0f;
+
+    void set(float hz, float q, double rate) noexcept {
+        g = std::tan(static_cast<float>(kPi * std::min(static_cast<double>(hz) / rate, 0.45)));
+        k = 1.0f / q;
+        a1 = 1.0f / (1.0f + g * (g + k));
+        a2 = g * a1;
+        a3 = g * a2;
+    }
+    struct Out {
+        float low, band, high;
+    };
+    Out next(float x) noexcept {
+        const float v3 = x - s2;
+        const float v1 = a1 * s1 + a2 * v3;
+        const float v2 = s2 + a2 * s1 + a3 * v3;
+        s1 = 2.0f * v1 - s1;
+        s2 = 2.0f * v2 - s2;
+        return {v2, k * v1, x - k * v1 - v2};
+    }
+    void reset() noexcept { s1 = s2 = 0.0f; }
+};
+
+// Rises in a straight line, then decays by 60 dB in the decay time.
+struct AttackDecay {
+    float level = 0.0f;
+    float target = 0.0f; // > 0 while rising
+
+    void start(float peak) noexcept { target = std::max(peak, level); }
+    float next(float attackStep, float decayFactor) noexcept {
+        if (target > 0.0f) {
+            level += attackStep * target;
+            if (level >= target) {
+                level = target;
+                target = 0.0f;
+            }
+        } else {
+            level *= decayFactor;
+        }
+        return level;
+    }
+};
+
+// --- Player and control nodes ---
+
+class PlayerNode final : public Node { // Strike, Finger, Resting Hand, Pressure, Side, Random
+public:
+    using Node::Node;
+    void adopt(const Node& old) noexcept override {
+        control = old.control;
+        random_ = static_cast<const PlayerNode&>(old).random_;
+    }
+
+protected:
+    void process(const Context& c) noexcept override {
+        const PadControls& p = c.pad->controls;
+        switch (type) {
+        case NodeType::Strike:
+            if (c.struck)
+                control[1] = c.velocity;
+            break;
+        case NodeType::Finger: control = {p.position, p.size}; break;
+        case NodeType::RestingHand: control = {p.handPosition, p.handAmount}; break;
+        case NodeType::Pressure: control[0] = p.pressure; break;
+        case NodeType::Side: control[0] = p.side; break;
+        case NodeType::Random:
+            if (c.struck)
+                control[0] = randomValue(random_);
+            break;
+        default: break;
+        }
+    }
+
+private:
+    std::uint32_t random_ = 0x9E3779B9u;
+};
+
+class LfoNode final : public Node {
+public:
+    using Node::Node;
+    void adopt(const Node& old) noexcept override { phase_ = static_cast<const LfoNode&>(old).phase_; }
+
+protected:
+    void process(const Context& c) noexcept override {
+        phase_ += setting(param::lfo::Rate) * c.frames / c.sampleRate;
+        phase_ -= std::floor(phase_);
+        control[0] = static_cast<float>(std::sin(2.0 * kPi * phase_));
+    }
+
+private:
+    double phase_ = 0.0;
+};
+
+class EnvelopeNode final : public Node {
+public:
+    using Node::Node;
+    void silence() noexcept override { env_ = {}; }
+    void adopt(const Node& old) noexcept override { env_ = static_cast<const EnvelopeNode&>(old).env_; }
+
+protected:
+    void trigger(float velocity, const Context&) noexcept override { env_.start(velocity); }
+    void process(const Context& c) noexcept override {
+        const auto ms = static_cast<float>(1000.0 * c.frames / c.sampleRate);
+        control[0] = env_.next(ms / setting(param::envelope::Attack),
+                               std::exp(-kSixtyDb * ms / setting(param::envelope::Decay)));
+    }
+
+private:
+    AttackDecay env_;
+};
+
+// --- Sound nodes ---
+
+class TubeNode final : public Node {
+public:
+    using Node::Node;
+    void silence() noexcept override { re_ = im_ = {}; }
+    void adopt(const Node& old) noexcept override {
+        re_ = static_cast<const TubeNode&>(old).re_;
+        im_ = static_cast<const TubeNode&>(old).im_;
+    }
+    bool sounding() const noexcept override {
+        float energy = 0.0f;
+        for (std::size_t k = 0; k < kModes; ++k)
+            energy += re_[k] * re_[k] + im_[k] * im_[k];
+        return energy > 1e-9f;
+    }
+
+protected:
+    void settingsChanged(const Context&) noexcept override { stale_ = true; }
+    void process(const Context& c) noexcept override {
+        const float semitones = c.pad->semitones * setting(param::tube::FollowPitch);
+        if (stale_ || semitones != semitones_) {
+            semitones_ = semitones;
+            stale_ = false;
+            update(c);
+        }
+        for (std::size_t i = 0; i < static_cast<std::size_t>(c.frames); ++i) {
+            float out = 0.0f;
+            for (std::size_t k = 0; k < kModes; ++k) {
+                const float re = turnRe_[k] * re_[k] - turnIm_[k] * im_[k] + push_[k] * in_[i];
+                im_[k] = turnRe_[k] * im_[k] + turnIm_[k] * re_[k];
+                re_[k] = re;
+                out += level_[k] * re;
+            }
+            sound[0][i] = out;
+        }
+    }
+
+private:
+    static constexpr std::size_t kModes = 4;
+
+    void update(const Context& c) noexcept {
+        const auto rate = static_cast<float>(c.sampleRate);
+        const float pitch = setting(param::tube::Pitch) * std::exp2(semitones_ / 12.0f);
+        const float shape = setting(param::tube::Shape);
+        const float overtones = setting(param::tube::Overtones);
+        float level = 1.0f;
+        for (std::size_t k = 0; k < kModes; ++k) {
+            const auto n = static_cast<float>(k);
+            const float ratio = (1.0f - shape) * (2.0f * n + 1.0f) + shape * (n + 1.0f);
+            const float omega = 2.0f * static_cast<float>(kPi) * pitch * ratio;
+            const float loss = kSixtyDb / setting(param::tube::Decay) * ratio;
+            const float angle = std::min(omega / rate, 2.8f);
+            const float shrink = std::exp(-loss / rate);
+            turnRe_[k] = shrink * std::cos(angle);
+            turnIm_[k] = shrink * std::sin(angle);
+            push_[k] = angle;
+            level_[k] = level * std::clamp((0.45f - omega / (2.0f * static_cast<float>(kPi) * rate)) * 20.0f, 0.0f, 1.0f);
+            level *= overtones;
+        }
+    }
+
+    using Modes = std::array<float, kModes>;
+    Modes re_{}, im_{}, turnRe_{}, turnIm_{}, push_{}, level_{};
+    float semitones_ = 0.0f;
+    bool stale_ = true;
+};
+
+class NoiseNode final : public Node {
+public:
+    using Node::Node;
+    void silence() noexcept override {
+        env_ = {};
+        filter_.reset();
+    }
+    void adopt(const Node& old) noexcept override {
+        const auto& o = static_cast<const NoiseNode&>(old);
+        env_ = o.env_;
+        filter_ = o.filter_;
+        random_ = o.random_;
+    }
+    bool sounding() const noexcept override { return env_.target > 0.0f || env_.level > 1e-5f; }
+
+protected:
+    void settingsChanged(const Context& c) noexcept override {
+        const float focus = setting(param::noise::Focus);
+        filter_.set(setting(param::noise::Tone), 0.7f + 12.0f * focus * focus, c.sampleRate);
+        const auto perMs = static_cast<float>(1000.0 / c.sampleRate);
+        attackStep_ = std::min(1.0f, perMs / setting(param::noise::Attack));
+        decayFactor_ = std::exp(-kSixtyDb * perMs / setting(param::noise::Decay));
+    }
+    void trigger(float velocity, const Context&) noexcept override { env_.start(std::pow(velocity, kVelocityCurve)); }
+    void process(const Context& c) noexcept override {
+        const float focus = setting(param::noise::Focus);
+        for (std::size_t i = 0; i < static_cast<std::size_t>(c.frames); ++i) {
+            const Svf::Out o = filter_.next(randomValue(random_));
+            sound[0][i] = env_.next(attackStep_, decayFactor_) * (o.low + focus * (o.band - o.low));
+        }
+    }
+
+private:
+    AttackDecay env_;
+    Svf filter_;
+    float attackStep_ = 1.0f;
+    float decayFactor_ = 0.0f;
+    std::uint32_t random_ = 0x2545F491u;
+};
+
+class FilterNode final : public Node {
+public:
+    using Node::Node;
+    void silence() noexcept override { filter_.reset(); }
+    void adopt(const Node& old) noexcept override { filter_ = static_cast<const FilterNode&>(old).filter_; }
+
+protected:
+    void settingsChanged(const Context& c) noexcept override {
+        const float r = setting(param::filter::Resonance);
+        filter_.set(setting(param::filter::Cutoff), 0.6f + 20.0f * r * r, c.sampleRate);
+    }
+    void process(const Context& c) noexcept override {
+        const float shape = 2.0f * setting(param::filter::Shape); // 0 low, 1 band, 2 high
+        const float low = std::max(0.0f, 1.0f - shape);
+        const float high = std::max(0.0f, shape - 1.0f);
+        for (std::size_t i = 0; i < static_cast<std::size_t>(c.frames); ++i) {
+            const Svf::Out o = filter_.next(in_[i]);
+            sound[0][i] = low * o.low + (1.0f - low - high) * o.band + high * o.high;
+        }
+    }
+
+private:
+    Svf filter_;
+};
+
+class DriveNode final : public Node {
+public:
+    using Node::Node;
+
+protected:
+    void settingsChanged(const Context&) noexcept override {
+        gain_ = std::pow(10.0f, setting(param::drive::Amount) / 20.0f);
+        makeup_ = 1.0f / std::sqrt(gain_);
+    }
+    void process(const Context& c) noexcept override {
+        for (std::size_t i = 0; i < static_cast<std::size_t>(c.frames); ++i)
+            sound[0][i] = std::tanh(in_[i] * gain_) * makeup_;
+    }
+
+private:
+    float gain_ = 1.0f;
+    float makeup_ = 1.0f;
+};
+
+} // namespace
+
+// --- Node ---------------------------------------------------------------------------------------
+
+Node::Node(const PatchNode& node) : id(node.id), type(node.type), info_(nodeInfo(node.type)), base_(node.params) {
+    normalised_.fill(-1.0f);
+    // A striker asks its body for the centre before the body has run for the first time.
+    for (std::size_t i = 0; i < info_.params.size(); ++i)
+        value_[i] = info_.params[i].toValue(base_[i]);
+}
+
+void Node::run(const Context& c) noexcept {
+    std::array<float, kMaxNodeParams> now = base_;
+    for (const ControlLink& link : controlLinks)
+        now[static_cast<std::size_t>(link.param)] += link.amount * *link.source;
+    bool changed = preparedRate_ != c.sampleRate;
+    for (std::size_t i = 0; i < info_.params.size(); ++i) {
+        now[i] = std::clamp(now[i], 0.0f, 1.0f);
+        if (now[i] == normalised_[i])
+            continue;
+        normalised_[i] = now[i];
+        value_[i] = info_.params[i].toValue(now[i]);
+        changed = true;
+    }
+    if (changed) {
+        preparedRate_ = c.sampleRate;
+        settingsChanged(c);
+    }
+    if (c.struck && triggerAmount > 0.0f)
+        trigger(std::min(1.0f, c.velocity * triggerAmount), c);
+    if (!soundLinks.empty()) {
+        in_.fill(0.0f);
+        for (const SoundLink& link : soundLinks)
+            for (std::size_t i = 0; i < kBlock; ++i)
+                in_[i] += link.amount * link.source[i];
+    }
+    process(c);
+}
+
+// --- Striker ------------------------------------------------------------------------------------
+
+void Striker::silence() noexcept { touching_ = started_ = false; }
+
+void Striker::adopt(const Node& node) noexcept {
+    const auto& o = static_cast<const Striker&>(node);
+    touching_ = o.touching_;
+    started_ = o.started_;
+    first_ = o.first_;
+    place_ = o.place_;
+    speed_ = o.speed_;
+    lastFree_ = o.lastFree_;
+    stiffness_ = o.stiffness_;
+    loss_ = o.loss_;
+    samples_ = o.samples_;
+}
+
+float Striker::edge() const noexcept {
+    const float place = body != nullptr ? std::min(1.0f, std::abs(body->placeOf(position_))) : 0.5f;
+    return setting(param::striker::Edge) * (place - 0.5f);
+}
+
+void Striker::settingsChanged(const Context& c) noexcept {
+    dt_ = static_cast<float>(1.0 / c.sampleRate);
+    position_ = setting(param::striker::Position);
+    width_ = std::max(0.0f, setting(param::striker::Width) * (1.0f - 2.0f * edge()));
+    inverseMass_ = 1000.0f / setting(param::striker::Weight);
+}
+
+void Striker::trigger(float velocity, const Context&) noexcept {
+    speed_ = setting(param::striker::Speed) * std::pow(velocity, kVelocityCurve);
+    if (speed_ <= 1e-4f || body == nullptr)
+        return;
+    // The stiffness that makes a 1 m/s strike on a rigid surface touch it for this long.
+    const float hardness = std::clamp(setting(param::striker::Hardness) + edge(), 0.0f, 1.0f);
+    const float seconds = kSoftContact * std::pow(kHardContact / kSoftContact, hardness);
+    stiffness_ = 0.5f * (kExponent + 1.0f) / inverseMass_ * std::pow(2.0f * contactIntegral() / seconds, kExponent + 1.0f);
+    loss_ = 1.5f * setting(param::striker::Damping) / speed_;
+    samples_ = 0;
+    touching_ = started_ = first_ = true;
+}
+
+float Striker::push(int /*frame*/, float free, float compliance) noexcept {
+    if (first_) { // it arrives exactly now, wherever the surface is
+        first_ = false;
+        place_ = free;
+        lastFree_ = free;
+    }
+    const float depth = place_ - free;
+    const float closing = speed_ - (free - lastFree_) / dt_;
+    lastFree_ = free;
+
+    float force = 0.0f;
+    if (depth > 0.0f) {
+        const float elastic = stiffness_ * depth * depth * std::sqrt(depth);
+        const float slope = kExponent * elastic / depth;
+        // How far both sides move apart by the next sample per newton. Dividing by this keeps very
+        // stiff contacts stable, where a plain calculation would explode.
+        const float give = compliance + dt_ * dt_ * inverseMass_;
+        force = elastic * std::max(0.0f, 1.0f + loss_ * closing) / (1.0f + (slope + elastic * loss_ / dt_) * give);
+    }
+    const float longest = static_cast<float>(kLongestContact) / dt_;
+    const float left = longest - static_cast<float>(samples_);
+    force *= std::clamp(left * dt_ / static_cast<float>(kLetGo), 0.0f, 1.0f);
+
+    speed_ -= force * inverseMass_ * dt_;
+    place_ += speed_ * dt_;
+    ++samples_;
+    if (left <= 0.0f || (depth < -kLeft && speed_ < 0.0f))
+        touching_ = false;
+    return force;
+}
+
+// --- Muting Hand, Force Input -------------------------------------------------------------------
+
+float MutingHand::dampingAmount() const noexcept { return setting(param::hand::Amount); }
+
+void MutingHand::settingsChanged(const Context&) noexcept {
+    position_ = setting(param::hand::Position);
+    width_ = setting(param::hand::Width);
+}
+
+void ForceInput::settingsChanged(const Context&) noexcept {
+    position_ = setting(param::force::Position);
+    width_ = setting(param::force::Width);
+    strength_ = setting(param::force::Strength);
+}
+
+// --- Output -------------------------------------------------------------------------------------
+
+void OutputNode::adopt(const Node& node) noexcept {
+    const auto& o = static_cast<const OutputNode&>(node);
+    gainL_ = o.gainL_;
+    gainR_ = o.gainR_;
+    primed_ = o.primed_;
+}
+
+void OutputNode::mix(const Context& c, float* outL, float* outR, float fadeGain, float fadeStep) noexcept {
+    const float level = c.pad->gain * std::pow(10.0f, setting(param::output::Level) / 20.0f);
+    const float pan = std::clamp(c.pad->pan + setting(param::output::Pan), -1.0f, 1.0f);
+    const float angle = (pan + 1.0f) * 0.25f * static_cast<float>(kPi); // equal power, as in Voice
+    const float targetL = level * std::cos(angle);
+    const float targetR = level * std::sin(angle);
+    if (!primed_) {
+        primed_ = true;
+        gainL_ = targetL;
+        gainR_ = targetR;
+    }
+    const float stepL = (targetL - gainL_) / static_cast<float>(c.frames);
+    const float stepR = (targetR - gainR_) / static_cast<float>(c.frames);
+    peak_ = 0.0f;
+    for (int i = 0; i < c.frames; ++i) {
+        gainL_ += stepL;
+        gainR_ += stepR;
+        fadeGain = std::max(0.0f, fadeGain - fadeStep);
+        const float x = in_[static_cast<std::size_t>(i)] * fadeGain;
+        outL[i] += x * gainL_;
+        outR[i] += x * gainR_;
+        peak_ = std::max(peak_, std::abs(x) * level);
+    }
+}
+
+// --- Making nodes -------------------------------------------------------------------------------
+
+std::unique_ptr<Node> makeNode(const PatchNode& n) {
+    contactIntegral(); // worked out here, not on the audio thread
+    switch (n.type) {
+    case NodeType::Strike:
+    case NodeType::Finger:
+    case NodeType::RestingHand:
+    case NodeType::Pressure:
+    case NodeType::Side:
+    case NodeType::Random: return std::make_unique<PlayerNode>(n);
+    case NodeType::Lfo: return std::make_unique<LfoNode>(n);
+    case NodeType::Envelope: return std::make_unique<EnvelopeNode>(n);
+    case NodeType::Striker: return std::make_unique<Striker>(n);
+    case NodeType::MutingHand: return std::make_unique<MutingHand>(n);
+    case NodeType::ForceInput: return std::make_unique<ForceInput>(n);
+    case NodeType::Head: return std::make_unique<ModalBody>(n, headModes());
+    case NodeType::Bar: return std::make_unique<ModalBody>(n, barModes());
+    case NodeType::Tube: return std::make_unique<TubeNode>(n);
+    case NodeType::Noise: return std::make_unique<NoiseNode>(n);
+    case NodeType::Filter: return std::make_unique<FilterNode>(n);
+    case NodeType::Drive: return std::make_unique<DriveNode>(n);
+    case NodeType::Output: return std::make_unique<OutputNode>(n);
+    case NodeType::Count: break;
+    }
+    return nullptr;
+}
+
+} // namespace totem::synth
