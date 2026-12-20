@@ -324,8 +324,10 @@ SynthPatch makeHiHatCascade() {
     SynthPatch p = makeHiHat();
     p.name = "Hi-Hat B (Cascade)";
     const auto* top = p.findType(NodeType::Cymbal);
-    p.set(top->id, param::cymbal::Cascade, 0.7f);
-    p.set(top->id, param::body::HighDamping, 0.3f); // the noise dies away as it does in a real hat
+    p.set(top->id, param::cymbal::Cascade, 0.5f);    // the low modes leak their energy over the whole tail
+    p.set(top->id, param::body::HighDamping, 0.3f);
+    p.set(top->id, param::cymbal::WashDecay, 20.0f); // and the high modes blend it into smooth noise
+    p.set(p.findType(NodeType::Output)->id, param::output::Level, -12.0f); // the quick high modes are loud
     return p;
 }
 

@@ -192,6 +192,7 @@ private:
     float cascadeRate_ = 0.0f; // share of the low modes' energy given per sample, at full strength
     float noiseScale_ = 0.0f;  // turns the energy given into the size of the noise push
     Modes noiseGain_{};        // how the noise pushes each mode: 0 for the low ones
+    Modes washBoost_{};        // Wash decay: louder as a mode dies sooner, so what it loses is heard
     Modes lowRestRe_{};        // where each low mode is held (both parts of its state), slowly
     Modes lowRestIm_{};        // followed: a pressed Stop bends it
     float restFollow_ = 0.0f;  // share of the way lowRest_ moves per sample

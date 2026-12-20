@@ -21,9 +21,11 @@ constexpr double kBendRiseSeconds = 0.002;
 // kMaxCascadeRate of it per second, half that when they hold kCascadeEnergy.
 // The values were found by measuring the hi-hat's sound (tools/synth_lab sweep).
 constexpr float kCascadeSplit = 8.0f;
-constexpr float kMaxCascadeRate = 300.0f;  // 1/s
+constexpr float kMaxCascadeRate = 30.0f;   // 1/s
 constexpr float kCascadeEnergy = 0.005f;   // (m/s)^2, summed over the low modes: a gentle hit
 constexpr double kRestHz = 20.0;           // how quickly the place a low mode is held at is followed
+constexpr float kNoWashLimit = 999.0f;     // ms: Wash decay at its top leaves the high modes alone
+constexpr float kLowModeSound = 0.1f;      // with a Wash decay: how loud the low modes are heard
 // Coupling: at full Coupling, a mix of the bending of kCouplingDepth pushes back as hard as the
 // lowest mode's own stiffness does. A mode bends the plate as its wave number to the power
 // kCouplingSharpness: 1 would be its curvature, but that sends the energy straight to the
@@ -52,6 +54,7 @@ constexpr std::size_t at(int i) { return static_cast<std::size_t>(i); }
 ModalBody::ModalBody(const PatchNode& node, const ModeTable& table)
     : Node(node), table_(table), modes_(table.count), tense_(node.type == NodeType::Head),
       cymbal_(node.type == NodeType::Cymbal) {
+    washBoost_.fill(1.0f);
     if (!cymbal_)
         return;
     // The way the plate's stretching links the modes, made up but the same every time: each
@@ -224,7 +227,7 @@ void ModalBody::updateTuning(const Context& ctx) noexcept {
         const float hz = base * ratio_[at(k)];
         omega_[at(k)] = 2.0f * kPi * hz;
         const float audible = std::min(1.0f, std::max(0.0f, (0.45f - hz * period) * 20.0f));
-        sound_[at(k)] = table_.sound[at(k)] * audible;
+        sound_[at(k)] = table_.sound[at(k)] * audible * washBoost_[at(k)];
         air_[at(k)] = table_.air[at(k)] * audible;
 
         const float y = 0.25f * std::min(loss_[at(k)] * period, 1.0f);
@@ -260,6 +263,23 @@ void ModalBody::updateNonlinear(const Context& ctx) noexcept {
     lowModes_ = 0;
     while (lowModes_ < modes_ && ratio_[at(lowModes_)] < kCascadeSplit)
         ++lowModes_;
+    // Wash decay: the high modes die within it, so each takes in a wide band of the noise and their
+    // bands overlap. Ringing long, each would pick one pitch out of it: a tone.
+    // A cymbal's high modes lose their energy mostly as sound, so one that dies sooner is louder:
+    // what it radiates goes as loss x energy, so its sound as the square root of the loss.
+    const float wash = setting(param::cymbal::WashDecay);
+    washBoost_.fill(1.0f);
+    if (wash < kNoWashLimit)
+        for (int k = lowModes_; k < modes_; ++k) {
+            const float limited = std::max(loss_[at(k)], kSixtyDb / (wash * 0.001f));
+            washBoost_[at(k)] = std::sqrt(limited / loss_[at(k)]);
+            loss_[at(k)] = limited;
+        }
+    // And a thin plate's low modes hardly radiate at all: they hold the energy, and the high modes,
+    // fed by the cascade, make the sound. Heard as loud as the high ones, the low ones are a bell.
+    if (wash < kNoWashLimit)
+        for (int k = 0; k < lowModes_; ++k)
+            washBoost_[at(k)] = kLowModeSound;
     // The noise pushes the high modes as something chattering at the edge would.
     table_.shapesAt(1.0f, noiseGain_.data());
     float total = 0.0f;

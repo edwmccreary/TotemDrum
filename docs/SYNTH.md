@@ -47,7 +47,10 @@ calculation itself, so they change the sound the way they would on a real drum.
   nonlinear vibration does. Both are off at 0. `Cascade`: the modes below 8 times the pitch give energy away, faster
   the harder they ring, and it arrives in the higher modes as noise (the total stays the same). `Coupling`: the bent
   plate stretches and pushes back on every mode, as in the von Kármán plate model, through 4 mixes of the modes; it is
-  stepped with a scalar auxiliary variable, so it stays stable at any strength. The *Hi-Hat B (Cascade)* and
+  stepped with a scalar auxiliary variable, so it stays stable at any strength. `Wash decay` limits how long the modes
+  above the split ring, so the noise they are given blends into smooth noise instead of ringing as tones (their ring
+  widths overlap); they are heard louder the sooner they die, and the low modes much quieter, since a thin plate's low
+  modes hardly radiate: they hold the energy and feed the high ones. The *Hi-Hat B (Cascade)* and
   *Hi-Hat C (Coupling)* presets use them. `totem_synth_lab FILE.wav hihat SETTING VALUE ...` renders the hi-hat demo
   with other cymbal settings.
 * **Stop** is something the body rests on or clashes with: the bottom cymbal of a hi-hat. `Open` sets the gap to it

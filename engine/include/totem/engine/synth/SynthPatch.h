@@ -140,7 +140,11 @@ namespace body { enum { Pitch, Decay, HighDamping, Weight, Centre, Overtones, Te
 // A Cymbal's own settings after the shared five. Both make a hard hit less bell-like (experiments):
 //   Cascade   energy leaks from the low modes into the high ones as noise, the faster the harder it rings
 //   Coupling  the modes push each other as the plate bends, as a real thin cymbal does
-namespace cymbal { enum { Cascade = param::body::Centre + 1, Coupling }; }
+//   Wash decay  the longest the modes above the cascade's split ring, so the noise in them blends
+//               into smooth noise instead of ringing as tones (1000 ms: no limit). They are heard
+//               louder the sooner they die, and the low modes, which then only hold the energy,
+//               much quieter
+namespace cymbal { enum { Cascade = param::body::Centre + 1, Coupling, WashDecay }; }
 namespace tube { enum { Pitch, Decay, Overtones, Shape, FollowPitch }; }
 namespace noise { enum { Attack, Decay, Tone, Focus }; }
 namespace rattle { enum { Tone, Focus, Gap, Release }; }
