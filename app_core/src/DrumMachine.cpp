@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <thread>
 
 namespace totem::app {
@@ -73,6 +74,14 @@ bool DrumMachine::send(const Command& command) {
 }
 
 void DrumMachine::update() {
+    // Automatic output: move to headphones or a TV as they are plugged in and out.
+    if (std::string error; audio_.follow(error)) {
+        if (audio_.isOpen())
+            std::printf("Audio: now playing on %s\n", audio_.deviceName().c_str());
+        else
+            std::fprintf(stderr, "Audio: %s (trying again)\n", error.c_str());
+    }
+
     controlEvents_.clear();
     surface_.poll(controlEvents_);
     for (const auto& e : controlEvents_)

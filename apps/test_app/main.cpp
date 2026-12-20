@@ -240,6 +240,8 @@ void drawPanel(app::DrumMachine& machine, hal::SimControlSurface& surface, int c
     const auto& audio = machine.audioDevice();
     ImGui::Text("%s / %s, %.0f Hz, %u frames (%.2f ms)", audio.apiName().c_str(), audio.deviceName().c_str(),
                 audio.sampleRate(), audio.bufferFrames(), 1000.0 * audio.bufferFrames() / audio.sampleRate());
+    if (audio.automatic())
+        ImGui::TextDisabled("Output chosen automatically: headphones when plugged in, else the TV (HDMI), else the default");
     ImGui::Text("Voices %d   Underruns %llu", machine.engine().activeVoiceCount(),
                 static_cast<unsigned long long>(audio.underruns()));
 

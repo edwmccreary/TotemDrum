@@ -126,7 +126,8 @@ enable it.
 ```
 --list            list audio APIs, output devices and MIDI inputs
 --api NAME        audio API (wasapi, asio | alsa, jack)
---device TEXT     output device whose name contains TEXT
+--device TEXT     output device whose name contains TEXT. Without it, on Windows the output follows what
+                  is plugged in: headphones, else a TV or monitor (HDMI), else the default
 --rate HZ         sample rate (default 48000)
 --buffer FRAMES   buffer size (default 128)
 --periods N       number of buffers, ALSA (default 2)

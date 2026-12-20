@@ -47,7 +47,8 @@ void printAppOptionsHelp(const char* program) {
     std::printf("Usage: %s [options]\n"
                 "  --list            list audio APIs, output devices and MIDI inputs\n"
                 "  --api NAME        audio API (wasapi, asio | alsa, jack)\n"
-                "  --device TEXT     output device whose name contains TEXT\n"
+                "  --device TEXT     output device whose name contains TEXT (default: automatic, following\n"
+                "                    what is plugged in: headphones, else a TV over HDMI, else the default)\n"
                 "  --rate HZ         sample rate (default 48000)\n"
                 "  --buffer FRAMES   buffer size (default 128)\n"
                 "  --periods N       number of buffers, ALSA (default 2)\n"
@@ -59,9 +60,16 @@ void printAppOptionsHelp(const char* program) {
 void printDevices() {
     for (const auto& api : platform::AudioDevice::availableApis()) {
         std::printf("Audio API: %s\n", api.c_str());
-        for (const auto& d : platform::AudioDevice::listOutputDevices(api))
-            std::printf("  %s%s  (%u ch, %u Hz)\n", d.isDefault ? "* " : "  ", d.name.c_str(), d.outputChannels,
-                        d.preferredSampleRate);
+        for (const auto& d : platform::AudioDevice::listOutputDevices(api)) {
+            const char* kind = d.kind == platform::OutputKind::Headphones ? ", headphones"
+                               : d.kind == platform::OutputKind::Display  ? ", TV / display"
+                               : d.kind == platform::OutputKind::Speakers ? ", speakers"
+                                                                          : "";
+            std::printf("  %s%s  (%u ch, %u Hz%s)\n", d.isDefault ? "* " : "  ", d.name.c_str(), d.outputChannels,
+                        d.preferredSampleRate, kind);
+        }
+        if (const std::string automatic = platform::AudioDevice::preferredOutput(api); !automatic.empty())
+            std::printf("  automatic choice now: %s\n", automatic.c_str());
     }
     std::printf("MIDI inputs:\n");
     for (const auto& p : platform::MidiInput::listPorts())

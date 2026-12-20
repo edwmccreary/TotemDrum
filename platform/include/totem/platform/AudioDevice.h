@@ -19,17 +19,23 @@ public:
 
 struct AudioDeviceConfig {
     std::string api;          // "" = platform default; "wasapi", "asio" (Windows); "alsa", "jack" (Linux)
-    std::string device;       // "" = default output; otherwise a case-insensitive name substring
+    // "" = automatic: headphones when plugged in, else a TV or monitor (HDMI, DisplayPort), else the
+    // system default; and it follows as they are plugged in and out (see follow()). Otherwise a
+    // case-insensitive name substring, kept to.
+    std::string device;
     unsigned sampleRate = 48000;
     unsigned bufferFrames = 128; // 128 frames @ 48 kHz = 2.7 ms per buffer
     unsigned numBuffers = 2;     // ALSA periods; lower = less latency, more dropout risk
 };
+
+enum class OutputKind { Speakers, Headphones, Display, Other };
 
 struct AudioDeviceInfo {
     std::string name;
     unsigned outputChannels = 0;
     unsigned preferredSampleRate = 0;
     bool isDefault = false;
+    OutputKind kind = OutputKind::Other;
 };
 
 // A stereo output stream. Not thread-safe: open/close from one (control) thread.
@@ -42,6 +48,15 @@ public:
 
     static std::vector<std::string> availableApis();
     static std::vector<AudioDeviceInfo> listOutputDevices(const std::string& api);
+    // The output the automatic choice would take now: headphones, else a display, else the system
+    // default. "" = no choice to make here (not WASAPI, or not Windows): the API's default is used.
+    static std::string preferredOutput(const std::string& api);
+
+    // Call regularly from the opening thread. Opened with an automatic device, it checks about once a
+    // second which output is preferred and moves the stream there when that changed or its device
+    // went away. Returns true when it moved (or tried to: see `error`).
+    bool follow(std::string& error);
+    bool automatic() const; // opened with config.device ""
 
     bool open(const AudioDeviceConfig& config, AudioCallback& callback, std::string& error);
     void close();
