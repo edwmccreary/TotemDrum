@@ -43,6 +43,15 @@ calculation itself, so they change the sound the way they would on a real drum.
   patch of a tabla does.
 * **Rattle** buzzes as loud as the sound linked into it is above its `Gap`, so snare wires follow the skin: they stop
   when a hand mutes it.
+* **Cascade**, **Wash decay** and **Wander** (Cymbal only, experiments) make a hard hit less like a bell, as a real
+  cymbal's nonlinear vibration does. `Cascade`: the modes below 8 times the pitch give energy away, faster the harder
+  they ring, and it arrives in the higher modes as noise (the total stays the same); the low modes are then heard much
+  quieter, since a thin plate's low modes hardly radiate: they hold the energy and feed the high ones. The high modes
+  ring too long and too narrowly to blend the noise, so it would come out as tones; two ways to widen them:
+  `Wash decay` limits how long they ring (heard louder the sooner they die), `Wander` makes their pitches drift a
+  little. The *Hi-Hat* uses Cascade and Wash decay. (An earlier `Coupling`,
+  a cheap von Kármán plate, is in the git history: it gathered the energy into single modes instead of spreading it.) `totem_synth_lab FILE.wav hihat SETTING VALUE ...` renders the hi-hat demo
+  with other cymbal settings.
 * **Stop** is something the body rests on or clashes with: the bottom cymbal of a hi-hat. `Open` sets the gap to it
   (below the touch point it presses in), and it travels there at most at `Speed`. Closing fast, the two clap together
   (the "chick"); nearly closed, a ringing cymbal beats against it (its `Clash` output, linked to a Rattle, is the

@@ -1,7 +1,9 @@
 #include "Nodes.h"
 #include "Simd.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace totem::synth {
 
@@ -14,11 +16,51 @@ constexpr float kSilentEnergy = 1e-9f;
 constexpr float kRetuneStep = 0.01f;       // semitones
 constexpr double kBendRiseSeconds = 0.002;
 
+// Cymbal experiments (param::cymbal).
+// Cascade: below kCascadeSplit times the pitch the modes give energy away, at most
+// kMaxCascadeRate of it per second, half that when they hold kCascadeEnergy.
+// The values were found by measuring the hi-hat's sound (tools/synth_lab sweep).
+constexpr float kCascadeSplit = 8.0f;
+constexpr float kMaxCascadeRate = 300.0f;  // 1/s, at Cascade 1: the rate goes as its square
+constexpr float kCascadeEnergy = 0.005f;   // (m/s)^2, summed over the low modes: a gentle hit
+constexpr double kRestHz = 20.0;           // how quickly the place a low mode is held at is followed
+constexpr float kNoWashLimit = 999.0f;     // ms: Wash decay at its top leaves the high modes alone
+constexpr float kLowModeSound = 0.1f;      // with Cascade: how loud the low modes are heard
+constexpr float kWashLevel = 0.25f;        // with a Wash decay: the whole cymbal, so it is no louder
+// Wander: at full Wander the high modes' pitches drift by kMaxWander of themselves (rms), about
+// kWanderHz times a second, each following one of kWanderVoices noises.
+constexpr float kMaxWander = 0.03f;
+constexpr double kWanderHz = 50.0;
+
+float randomSign(std::uint32_t& state) noexcept {
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return (state & 1u) != 0u ? 1.0f : -1.0f;
+}
+
+float randomValue(std::uint32_t& state) noexcept { // -1..1
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return static_cast<float>(static_cast<std::int32_t>(state)) * (1.0f / 2147483648.0f);
+}
+
 constexpr std::size_t at(int i) { return static_cast<std::size_t>(i); }
 } // namespace
 
 ModalBody::ModalBody(const PatchNode& node, const ModeTable& table)
-    : Node(node), table_(table), modes_(table.count), tense_(node.type == NodeType::Head) {}
+    : Node(node), table_(table), modes_(table.count), tense_(node.type == NodeType::Head),
+      cymbal_(node.type == NodeType::Cymbal) {
+    washBoost_.fill(1.0f);
+    if (!cymbal_)
+        return;
+    // Which way each mode drifts with its noise: made up, but the same every time, so neighbours
+    // sharing a noise don't all move together.
+    std::uint32_t state = 0x1234567u;
+    for (int k = 0; k < modes_; ++k)
+        wanderSign_[at(k)] = randomSign(state);
+}
 
 void ModalBody::addToucher(Toucher* t) {
     t->body = this;
@@ -30,6 +72,9 @@ void ModalBody::silence() noexcept {
     re_.fill(0.0f);
     im_.fill(0.0f);
     bend_ = 0.0f;
+    wander_.fill(0.0f);
+    restRe_.fill(0.0f);
+    restIm_.fill(0.0f);
     steadyIn_ = steadyOut_ = {};
     for (Contact& c : contacts_) {
         c.followSamples = c.moveSamples = 0;
@@ -43,6 +88,9 @@ void ModalBody::adopt(const Node& node) noexcept {
     re_ = old.re_;
     im_ = old.im_;
     bend_ = old.bend_;
+    wander_ = old.wander_;
+    restRe_ = old.restRe_;
+    restIm_ = old.restIm_;
     steadyIn_ = old.steadyIn_;
     steadyOut_ = old.steadyOut_;
     for (Contact& c : contacts_)
@@ -141,7 +189,7 @@ void ModalBody::updateHand(Contact& c) noexcept {
 }
 
 void ModalBody::updateModes() noexcept {
-    const float tuned = setting(param::body::Overtones);
+    const float tuned = cymbal_ ? 0.0f : setting(param::body::Overtones);
     const float decay = kSixtyDb / setting(param::body::Decay);
     const float highDamping = 2.0f * setting(param::body::HighDamping);
     for (int k = 0; k < modes_; ++k) {
@@ -171,7 +219,7 @@ void ModalBody::updateTuning(const Context& ctx) noexcept {
         const float hz = base * ratio_[at(k)];
         omega_[at(k)] = 2.0f * kPi * hz;
         const float audible = std::min(1.0f, std::max(0.0f, (0.45f - hz * period) * 20.0f));
-        sound_[at(k)] = table_.sound[at(k)] * audible;
+        sound_[at(k)] = table_.sound[at(k)] * audible * washBoost_[at(k)];
         air_[at(k)] = table_.air[at(k)] * audible;
 
         const float y = 0.25f * std::min(loss_[at(k)] * period, 1.0f);
@@ -185,6 +233,123 @@ void ModalBody::updateTuning(const Context& ctx) noexcept {
         const float keep = audible > 0.0f ? shrink : 0.0f;
         turnRe_[at(k)] = keep * (1.0f - 2.0f * s * s);
         turnIm_[at(k)] = keep * 2.0f * s * c;
+        if (cymbal_) // radians per sample the mode's phase drifts per unit of its noise
+            wanderAngle_[at(k)] = k >= lowModes_ && keep > 0.0f ? wanderSign_[at(k)] * wanderDepth_ * omega_[at(k)] * period : 0.0f;
+    }
+}
+
+void ModalBody::updateNonlinear(const Context& ctx) noexcept {
+    if (!cymbal_)
+        return;
+    const float cascadeAmount = setting(param::cymbal::Cascade);
+    const float wanderAmount = setting(param::cymbal::Wander);
+    nonlinear_ = cascadeAmount > 0.0f || wanderAmount > 0.0f;
+
+    lowModes_ = 0;
+    while (lowModes_ < modes_ && ratio_[at(lowModes_)] < kCascadeSplit)
+        ++lowModes_;
+    // Wash decay: the high modes die within it, so each takes in a wide band of the noise and their
+    // bands overlap. Ringing long, each would pick one pitch out of it: a tone.
+    // A cymbal's high modes lose their energy mostly as sound, so one that dies sooner is louder:
+    // what it radiates goes as loss x energy, so its sound as the square root of the loss.
+    const float wash = setting(param::cymbal::WashDecay);
+    washBoost_.fill(1.0f);
+    if (wash < kNoWashLimit)
+        for (int k = lowModes_; k < modes_; ++k) {
+            const float limited = std::max(loss_[at(k)], kSixtyDb / (wash * 0.001f));
+            washBoost_[at(k)] = std::sqrt(limited / loss_[at(k)]);
+            loss_[at(k)] = limited;
+        }
+    // And a thin plate's low modes hardly radiate at all: they hold the energy, and the high modes,
+    // fed by the cascade, make the sound. Heard as loud as the high ones, the low ones are a bell.
+    if (cascadeAmount > 0.0f)
+        for (int k = 0; k < lowModes_; ++k)
+            washBoost_[at(k)] = kLowModeSound;
+    // Quick high modes radiate a lot: without this a Wash decay would make the cymbal about four
+    // times louder than the other instruments at the same Output level.
+    if (wash < kNoWashLimit)
+        for (int k = 0; k < modes_; ++k)
+            washBoost_[at(k)] *= kWashLevel;
+    // The noise pushes the high modes as something chattering at the edge would.
+    table_.shapesAt(1.0f, noiseGain_.data());
+    float total = 0.0f;
+    for (int k = 0; k < modes_; ++k) {
+        if (k < lowModes_)
+            noiseGain_[at(k)] = 0.0f;
+        total += noiseGain_[at(k)] * noiseGain_[at(k)];
+    }
+    // A random value -1..1 has a mean square of 1/3.
+    noiseScale_ = total > 0.0f ? std::sqrt(3.0f / total) : 0.0f;
+    cascadeRate_ = lowModes_ < modes_ ? cascadeAmount * cascadeAmount * kMaxCascadeRate / static_cast<float>(ctx.sampleRate) : 0.0f;
+    restFollow_ = static_cast<float>(1.0 - std::exp(-2.0 * 3.14159265358979 * kRestHz / ctx.sampleRate));
+
+    // A one-pole low-pass of noise -1..1 (mean square 1/3) has a mean square of a / (2 - a) / 3.
+    wanderDepth_ = wanderAmount * kMaxWander;
+    wanderFollow_ = static_cast<float>(1.0 - std::exp(-2.0 * 3.14159265358979 * kWanderHz / ctx.sampleRate));
+    wanderScale_ = std::sqrt(3.0f * (2.0f - wanderFollow_) / wanderFollow_);
+}
+
+// The low modes give away a share of their energy, larger the harder they ring, and it arrives in
+// the high modes as noise. On average the total stays the same.
+// Only ringing counts: pressed together, a hi-hat's cymbal is held bent, and that bend is not
+// energy it can give away. So each low mode is measured from where it is held (see followRest),
+// and only its movement around that place shrinks.
+void ModalBody::cascade() noexcept {
+    float low = 0.0f;
+    for (int k = 0; k < lowModes_; ++k) {
+        const float swingRe = re_[at(k)] - restRe_[at(k)];
+        const float swingIm = im_[at(k)] - restIm_[at(k)];
+        low += swingRe * swingRe + swingIm * swingIm;
+    }
+    if (low < kSilentEnergy)
+        return;
+    const float rate = cascadeRate_ * low / (low + kCascadeEnergy);
+    const float keep = std::sqrt(1.0f - rate);
+    for (int k = 0; k < lowModes_; ++k) {
+        re_[at(k)] = restRe_[at(k)] + keep * (re_[at(k)] - restRe_[at(k)]);
+        im_[at(k)] = restIm_[at(k)] + keep * (im_[at(k)] - restIm_[at(k)]);
+    }
+    const Float4 push = Float4::all(noiseScale_ * std::sqrt(rate * low) * randomValue(random_));
+    for (int k = 0; k < modes_; k += 4)
+        (Float4::load(&re_[at(k)]) + push * Float4::load(&noiseGain_[at(k)])).store(&re_[at(k)]);
+}
+
+// Where each mode is held, followed slowly (kRestHz, well below the lowest mode): held still,
+// stepping sample by sample leaves both parts of its state a little off zero.
+void ModalBody::followRest() noexcept {
+    const Float4 follow = Float4::all(restFollow_);
+    for (int k = 0; k < modes_; k += 4) {
+        const Float4 re = Float4::load(&restRe_[at(k)]);
+        const Float4 im = Float4::load(&restIm_[at(k)]);
+        (re + follow * (Float4::load(&re_[at(k)]) - re)).store(&restRe_[at(k)]);
+        (im + follow * (Float4::load(&im_[at(k)]) - im)).store(&restIm_[at(k)]);
+    }
+}
+
+// The high modes' pitches drift a little, as a hard-hit cymbal's do, so each one rings over a band
+// instead of at one pitch, and the bands blend. Each sample every mode is turned a little further
+// or less far, by an angle that follows one of a few slow noises (a turn keeps its energy: the
+// cosine is taken a little short, so it can only lose a hair of it). Only the movement around
+// where the mode is held turns: turning a held bend would make it ring.
+void ModalBody::wander() noexcept {
+    std::array<float, kWanderVoices> noise{};
+    for (int v = 0; v < kWanderVoices; ++v) {
+        float& w = wander_[at(v)];
+        w += wanderFollow_ * (randomValue(random_) - w);
+        noise[at(v)] = w * wanderScale_;
+    }
+    const Float4 voices = Float4::load(noise.data()); // mode k follows noise k % 4
+    const Float4 one = Float4::all(1.0f);
+    const Float4 half = Float4::all(0.5f);
+    for (int k = 0; k < modes_; k += 4) {
+        const Float4 angle = Float4::load(&wanderAngle_[at(k)]) * voices;
+        const Float4 cosine = one - half * angle * angle;
+        const Float4 restRe = Float4::load(&restRe_[at(k)]);
+        const Float4 restIm = Float4::load(&restIm_[at(k)]);
+        const Float4 re = Float4::load(&re_[at(k)]) - restRe;
+        const Float4 im = Float4::load(&im_[at(k)]) - restIm;
+        (restRe + cosine * re - angle * im).store(&re_[at(k)]);
+        (restIm + cosine * im + angle * re).store(&im_[at(k)]);
     }
 }
 
@@ -194,8 +359,10 @@ void ModalBody::process(const Context& ctx) noexcept {
     updateTension(ctx);
     const float pitch = ctx.pad->semitones + bend_;
     const bool retune = stale_ || std::abs(pitch - pitch_) > kRetuneStep;
-    if (stale_)
+    if (stale_) {
         updateModes();
+        updateNonlinear(ctx);
+    }
     if (retune) {
         pitch_ = pitch;
         updateTuning(ctx);
@@ -223,10 +390,12 @@ void ModalBody::process(const Context& ctx) noexcept {
     }
 
     const bool soundIn = !soundLinks.empty();
-    if (touched || soundIn)
+    if (touched || soundIn || nonlinear_)
         runTouched(ctx, soundIn);
     else
         runFree(ctx);
+    if (nonlinear_ && !std::isfinite(re_[0] + im_[0])) // never expected: rather silence than noise
+        silence();
     if (pressed_)
         blockSteady(ctx);
 }
@@ -293,6 +462,13 @@ void ModalBody::runTouched(const Context& ctx, bool soundIn) noexcept {
 
     for (int i = 0; i < ctx.frames; ++i) {
         turn(re_, im_);
+        if (nonlinear_) {
+            followRest();
+            if (cascadeRate_ > 0.0f)
+                cascade();
+            if (wanderDepth_ > 0.0f)
+                wander();
+        }
         if (soundIn) // air pressure, pushing the modes that move air
             add(re_, air_, in_[at(i)] * 2.0f * kPi * setting(param::body::Pitch) / static_cast<float>(ctx.sampleRate));
         for (Contact& c : contacts_) {

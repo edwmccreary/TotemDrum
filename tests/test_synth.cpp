@@ -451,6 +451,24 @@ TEST_CASE("Hi-hat: open rings, closed is a short tick, and half open sizzles") {
     CHECK(rms(half, 0.15, 0.4) < rms(open, 0.15, 0.4)); // and it dies sooner than open
 }
 
+TEST_CASE("Hi-hat: closed falls silent, in every variant") {
+    // Pressed together, the cymbal is held bent: that is not ringing, and must not keep making noise.
+    for (const SynthPatch& patch : {makeHiHat()})
+        for (float pedal : {0.7f, 1.0f}) {
+            Player open(patch);
+            open.params.controls.position = 0.7f;
+            const Signal ringing = open.hit(0.8f, 1.0);
+            Player player(patch);
+            player.params.controls.position = 0.7f;
+            player.params.controls.pedal = pedal;
+            const Signal closed = player.hit(0.8f, 2.0);
+            INFO(patch.name, " pedal ", pedal, ": 1.5-2 s ", rms(closed, 1.5, 2.0), ", open 0.15-0.4 s ",
+                 rms(ringing, 0.15, 0.4));
+            MESSAGE(patch.name, " pedal ", pedal, ": 1-1.5 s ", rms(closed, 1.0, 1.5), ", 1.5-2 s ", rms(closed, 1.5, 2.0));
+            CHECK(rms(closed, 1.5, 2.0) < 0.001 * rms(ringing, 0.15, 0.4));
+        }
+}
+
 TEST_CASE("Hi-hat: the pedal claps the cymbals together, louder the quicker") {
     auto press = [](double seconds) { // from open to closed
         Player player(makeHiHat());

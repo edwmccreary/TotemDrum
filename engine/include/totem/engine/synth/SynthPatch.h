@@ -137,6 +137,16 @@ namespace force { enum { Strength, Position, Width }; }
 namespace stop { enum { Open, Gap, Hardness, Damping, Speed, Position, Width }; }
 namespace pedal { enum { Zone }; }
 namespace body { enum { Pitch, Decay, HighDamping, Weight, Centre, Overtones, Tension, Glide }; } // Head, Bar, Cymbal
+// A Cymbal's own settings after the shared five. Both make a hard hit less bell-like (experiments):
+//   Cascade   energy leaks from the low modes into the high ones as noise, the faster the harder it rings
+//   Wander    the high modes' pitches drift a little, so each rings over a band instead of at a
+//             pitch, and the noise in them blends instead of ringing as tones
+//   Wash decay  the longest the modes above the cascade's split ring, so the noise in them blends
+//               into smooth noise instead of ringing as tones (1000 ms: no limit). They are heard
+//               louder the sooner they die (and the whole cymbal quieter, to stay as loud as
+//               other instruments)
+// With Cascade on, the low modes only hold the energy, and are heard much quieter.
+namespace cymbal { enum { Cascade = param::body::Centre + 1, Wander, WashDecay }; }
 namespace tube { enum { Pitch, Decay, Overtones, Shape, FollowPitch }; }
 namespace noise { enum { Attack, Decay, Tone, Focus }; }
 namespace rattle { enum { Tone, Focus, Gap, Release }; }
