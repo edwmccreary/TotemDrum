@@ -170,7 +170,7 @@ void drawTouchPads(const app::DrumMachine& machine) {
 }
 
 // Temporary status / test panel.
-void drawPanel(app::DrumMachine& machine, hal::SimControlSurface& surface, int countInBeat, float& velocity,
+void drawPanel(app::DrumMachine& machine, hal::SimControlSurface& surface, int countInBeat,
                testapp::InstrumentPanel& instruments) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
@@ -206,8 +206,6 @@ void drawPanel(app::DrumMachine& machine, hal::SimControlSurface& surface, int c
         return;
     }
     if (ImGui::BeginTabItem("Sounds")) {
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
-        ImGui::SliderFloat("Velocity of a mouse click", &velocity, 0.05f, 1.0f, "%.2f");
         ImGui::Text("Mode: %s     F1 (Num 1) note repeat: %s", app::functionModeName(machine.functionMode()),
                     machine.noteRepeat() ? "ON" : "off");
         instruments.draw(machine);
@@ -393,7 +391,6 @@ int main(int argc, char** argv) {
     testapp::HardwarePanel hardware(surface);
     testapp::KeyboardMapper keyboard(surface);
     testapp::InstrumentPanel instruments;
-    float velocity = 0.8f; // of a mouse click on a pad
 
     // --- Loop ---
     // Input is handled as soon as it arrives (waiting at most 1 ms) and passed straight to the
@@ -443,8 +440,9 @@ int main(int argc, char** argv) {
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
-        drawPanel(machine, surface, countInBeat, velocity, instruments);
-        hardware.setVelocity(velocity);
+        drawPanel(machine, surface, countInBeat, instruments);
+        for (int pad = 0; pad < kNumPads; ++pad)
+            hardware.setVelocity(pad, instruments.clickVelocity(pad));
         testWindow.present();
     }
 

@@ -46,7 +46,7 @@ public:
     // A key of kPadKeys, from either window. Returns true if it was one.
     bool handleKey(const SDL_Event& event);
 
-    void setVelocity(float velocity) { velocity_ = velocity; } // of a click on a pad
+    void setVelocity(int pad, float velocity) { velocity_[static_cast<std::size_t>(pad)] = velocity; } // of a click on it
 
     void draw(ImDrawList& out, const app::DrumMachine& machine) const;
     void drawScreen(ImDrawList& out, const app::DrumMachine& machine) const;
@@ -74,7 +74,11 @@ private:
     float originX_ = 0.0f;
     float originY_ = 0.0f;
 
-    float velocity_ = 0.8f;
+    std::array<float, kNumPads> velocity_ = [] {
+        std::array<float, kNumPads> v{};
+        v.fill(0.8f);
+        return v;
+    }();
 
     // Fingers per pad: the mouse's, the resting one and one per key. Below 0 = not there.
     struct Fingers {

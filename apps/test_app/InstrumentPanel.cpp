@@ -165,8 +165,15 @@ void InstrumentPanel::draw(app::DrumMachine& machine) {
         machine.setPadPitch(pad_, std::round(pitch));
 
     current = machine.padPatch(pad_);
-    if (current == nullptr)
+    float& clickVelocity = clickVelocity_[static_cast<std::size_t>(pad_)];
+    auto clickVelocitySlider = [&] {
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+        ImGui::SliderFloat("Velocity of a mouse click", &clickVelocity, 0.05f, 1.0f, "%.2f");
+    };
+    if (current == nullptr) { // a sample: no instrument settings, so here
+        clickVelocitySlider();
         return;
+    }
 
     SynthPatch patch = *current;
     bool changed = false;
@@ -179,6 +186,8 @@ void InstrumentPanel::draw(app::DrumMachine& machine) {
         if (ImGui::TreeNode(info.name)) {
             for (std::size_t p = 0; p < info.params.size(); ++p)
                 changed |= settingSlider(info.params[p], node.params[p]);
+            if (node.type == NodeType::Output)
+                clickVelocitySlider(); // of the test app, not the instrument
             ImGui::TreePop();
         }
         ImGui::PopID();

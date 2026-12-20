@@ -219,7 +219,7 @@ void HardwarePanel::fingerDown(int pad) {
         f.pressTime = SDL_GetTicksNS();
         f.pressure = 0.0f;
     }
-    surface_.inject({hal::ControlType::PadStrike, static_cast<std::uint16_t>(pad), velocity_});
+    surface_.inject({hal::ControlType::PadStrike, static_cast<std::uint16_t>(pad), velocity_[static_cast<std::size_t>(pad)]});
 }
 
 void HardwarePanel::fingerUp(int pad) {
