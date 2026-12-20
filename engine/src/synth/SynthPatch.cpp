@@ -67,7 +67,7 @@ constexpr ParamInfo kCymbalParams[] = {{"Pitch", "Hz", 100.0f, 3000.0f, 400.0f, 
                                        {"Weight", "g", 20.0f, 3000.0f, 300.0f, kLog},
                                        {"Centre", "", 0.0f, 1.0f, 0.0f, kLinear}, // the bell
                                        {"Cascade", "", 0.0f, 1.0f, 0.0f, kLinear},
-                                       {"Coupling", "", 0.0f, 1.0f, 0.0f, kLinear},
+                                       {"Wander", "", 0.0f, 1.0f, 0.0f, kLinear},
                                        {"Wash decay", "ms", 1.0f, 1000.0f, 1000.0f, kLog}};
 constexpr ParamInfo kTubeParams[] = {{"Pitch", "Hz", 30.0f, 4000.0f, 80.0f, kLog},
                                      {"Decay", "s", 0.01f, 5.0f, 0.3f, kLog},

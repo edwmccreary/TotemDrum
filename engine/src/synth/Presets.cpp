@@ -324,20 +324,22 @@ SynthPatch makeHiHatCascade() {
     SynthPatch p = makeHiHat();
     p.name = "Hi-Hat B (Cascade)";
     const auto* top = p.findType(NodeType::Cymbal);
-    p.set(top->id, param::cymbal::Cascade, 0.5f);    // the low modes leak their energy over the whole tail
+    p.set(top->id, param::cymbal::Cascade, 0.22f);   // the low modes leak their energy over the whole tail
     p.set(top->id, param::body::HighDamping, 0.3f);
     p.set(top->id, param::cymbal::WashDecay, 20.0f); // and the high modes blend it into smooth noise
     p.set(p.findType(NodeType::Output)->id, param::output::Level, -12.0f); // the quick high modes are loud
     return p;
 }
 
-// C: the modes push each other as the plate bends (Coupling).
-SynthPatch makeHiHatCoupled() {
+// C: the same cascade, its tones blended by making the high modes' pitches wander (Wander).
+SynthPatch makeHiHatWander() {
     SynthPatch p = makeHiHat();
-    p.name = "Hi-Hat C (Coupling)";
+    p.name = "Hi-Hat C (Wander)";
     const auto* top = p.findType(NodeType::Cymbal);
-    p.set(top->id, param::cymbal::Coupling, 0.7f);
-    p.set(top->id, param::body::HighDamping, 0.4f); // the high modes must let go of what they are given
+    p.set(top->id, param::cymbal::Cascade, 0.22f); // as B
+    p.set(top->id, param::cymbal::Wander, 1.0f);   // the high modes drift ~3%: rings longer than B, as smooth
+    p.set(top->id, param::body::HighDamping, 0.3f);
+    p.set(p.findType(NodeType::Output)->id, param::output::Level, 0.0f); // the low modes are quiet
     return p;
 }
 

@@ -21,18 +21,15 @@ constexpr double kBendRiseSeconds = 0.002;
 // kMaxCascadeRate of it per second, half that when they hold kCascadeEnergy.
 // The values were found by measuring the hi-hat's sound (tools/synth_lab sweep).
 constexpr float kCascadeSplit = 8.0f;
-constexpr float kMaxCascadeRate = 30.0f;   // 1/s
+constexpr float kMaxCascadeRate = 300.0f;  // 1/s, at Cascade 1: the rate goes as its square
 constexpr float kCascadeEnergy = 0.005f;   // (m/s)^2, summed over the low modes: a gentle hit
 constexpr double kRestHz = 20.0;           // how quickly the place a low mode is held at is followed
 constexpr float kNoWashLimit = 999.0f;     // ms: Wash decay at its top leaves the high modes alone
-constexpr float kLowModeSound = 0.1f;      // with a Wash decay: how loud the low modes are heard
-// Coupling: at full Coupling, a mix of the bending of kCouplingDepth pushes back as hard as the
-// lowest mode's own stiffness does. A mode bends the plate as its wave number to the power
-// kCouplingSharpness: 1 would be its curvature, but that sends the energy straight to the
-// highest modes; 0.5 lets the middle ones take part.
-constexpr float kCouplingDepth = 1e-5f;    // m
-constexpr float kCouplingStrength = 1.0f;
-constexpr float kCouplingSharpness = 0.5f;
+constexpr float kLowModeSound = 0.1f;      // with Cascade: how loud the low modes are heard
+// Wander: at full Wander the high modes' pitches drift by kMaxWander of themselves (rms), about
+// kWanderHz times a second, each following one of kWanderVoices noises.
+constexpr float kMaxWander = 0.03f;
+constexpr double kWanderHz = 50.0;
 
 float randomSign(std::uint32_t& state) noexcept {
     state ^= state << 13;
@@ -57,17 +54,11 @@ ModalBody::ModalBody(const PatchNode& node, const ModeTable& table)
     washBoost_.fill(1.0f);
     if (!cymbal_)
         return;
-    // The way the plate's stretching links the modes, made up but the same every time: each
-    // projection is a different mix of all of them, so every mode can pass energy to every other.
+    // Which way each mode drifts with its noise: made up, but the same every time, so neighbours
+    // sharing a noise don't all move together.
     std::uint32_t state = 0x1234567u;
-    const float size = 1.0f / std::sqrt(static_cast<float>(modes_));
-    for (int k = 0; k < modes_; ++k) {
-        waveRatio_[at(k)] = std::pow(table_.waveNumber[at(k)] / table_.waveNumber[0], kCouplingSharpness);
-        for (int r = 0; r < kProjections; ++r) {
-            projectA_[at(r)][at(k)] = size * randomSign(state);
-            projectB_[at(r)][at(k)] = size * randomSign(state);
-        }
-    }
+    for (int k = 0; k < modes_; ++k)
+        wanderSign_[at(k)] = randomSign(state);
 }
 
 void ModalBody::addToucher(Toucher* t) {
@@ -80,9 +71,9 @@ void ModalBody::silence() noexcept {
     re_.fill(0.0f);
     im_.fill(0.0f);
     bend_ = 0.0f;
-    psi_ = 0.0f;
-    lowRestRe_.fill(0.0f);
-    lowRestIm_.fill(0.0f);
+    wander_.fill(0.0f);
+    restRe_.fill(0.0f);
+    restIm_.fill(0.0f);
     steadyIn_ = steadyOut_ = {};
     for (Contact& c : contacts_) {
         c.followSamples = c.moveSamples = 0;
@@ -96,9 +87,9 @@ void ModalBody::adopt(const Node& node) noexcept {
     re_ = old.re_;
     im_ = old.im_;
     bend_ = old.bend_;
-    psi_ = old.psi_;
-    lowRestRe_ = old.lowRestRe_;
-    lowRestIm_ = old.lowRestIm_;
+    wander_ = old.wander_;
+    restRe_ = old.restRe_;
+    restIm_ = old.restIm_;
     steadyIn_ = old.steadyIn_;
     steadyOut_ = old.steadyOut_;
     for (Contact& c : contacts_)
@@ -241,15 +232,8 @@ void ModalBody::updateTuning(const Context& ctx) noexcept {
         const float keep = audible > 0.0f ? shrink : 0.0f;
         turnRe_[at(k)] = keep * (1.0f - 2.0f * s * s);
         turnIm_[at(k)] = keep * 2.0f * s * c;
-        if (cymbal_) {
-            // A steady push of 1 N/kg for one sample: velocity sin(wT)/w, displacement (1 - cos(wT))/w^2.
-            const float w = omega_[at(k)];
-            const float on = keep > 0.0f ? waveRatio_[at(k)] : 0.0f;
-            curve_[at(k)] = on / w;
-            pushRe_[at(k)] = on * 2.0f * s * c / w;
-            pushIm_[at(k)] = on * 2.0f * s * s / w;
-            pushBend_[at(k)] = on * on * 2.0f * s * s / (w * w);
-        }
+        if (cymbal_) // radians per sample the mode's phase drifts per unit of its noise
+            wanderAngle_[at(k)] = k >= lowModes_ && keep > 0.0f ? wanderSign_[at(k)] * wanderDepth_ * omega_[at(k)] * period : 0.0f;
     }
 }
 
@@ -257,8 +241,8 @@ void ModalBody::updateNonlinear(const Context& ctx) noexcept {
     if (!cymbal_)
         return;
     const float cascadeAmount = setting(param::cymbal::Cascade);
-    const float couplingAmount = setting(param::cymbal::Coupling);
-    nonlinear_ = cascadeAmount > 0.0f || couplingAmount > 0.0f;
+    const float wanderAmount = setting(param::cymbal::Wander);
+    nonlinear_ = cascadeAmount > 0.0f || wanderAmount > 0.0f;
 
     lowModes_ = 0;
     while (lowModes_ < modes_ && ratio_[at(lowModes_)] < kCascadeSplit)
@@ -277,7 +261,7 @@ void ModalBody::updateNonlinear(const Context& ctx) noexcept {
         }
     // And a thin plate's low modes hardly radiate at all: they hold the energy, and the high modes,
     // fed by the cascade, make the sound. Heard as loud as the high ones, the low ones are a bell.
-    if (wash < kNoWashLimit)
+    if (cascadeAmount > 0.0f)
         for (int k = 0; k < lowModes_; ++k)
             washBoost_[at(k)] = kLowModeSound;
     // The noise pushes the high modes as something chattering at the edge would.
@@ -290,28 +274,25 @@ void ModalBody::updateNonlinear(const Context& ctx) noexcept {
     }
     // A random value -1..1 has a mean square of 1/3.
     noiseScale_ = total > 0.0f ? std::sqrt(3.0f / total) : 0.0f;
-    cascadeRate_ = lowModes_ < modes_ ? cascadeAmount * kMaxCascadeRate / static_cast<float>(ctx.sampleRate) : 0.0f;
+    cascadeRate_ = lowModes_ < modes_ ? cascadeAmount * cascadeAmount * kMaxCascadeRate / static_cast<float>(ctx.sampleRate) : 0.0f;
     restFollow_ = static_cast<float>(1.0 - std::exp(-2.0 * 3.14159265358979 * kRestHz / ctx.sampleRate));
 
-    const float omega = 2.0f * kPi * setting(param::body::Pitch);
-    coupling_ = couplingAmount * couplingAmount * kCouplingStrength * omega * omega / (kCouplingDepth * kCouplingDepth);
+    // A one-pole low-pass of noise -1..1 (mean square 1/3) has a mean square of a / (2 - a) / 3.
+    wanderDepth_ = wanderAmount * kMaxWander;
+    wanderFollow_ = static_cast<float>(1.0 - std::exp(-2.0 * 3.14159265358979 * kWanderHz / ctx.sampleRate));
+    wanderScale_ = std::sqrt(3.0f * (2.0f - wanderFollow_) / wanderFollow_);
 }
 
 // The low modes give away a share of their energy, larger the harder they ring, and it arrives in
 // the high modes as noise. On average the total stays the same.
 // Only ringing counts: pressed together, a hi-hat's cymbal is held bent, and that bend is not
-// energy it can give away. So each low mode is measured from where it is held (its state followed
-// slowly: held still, stepping sample by sample leaves both parts a little off zero), and only its
-// movement around that place shrinks.
+// energy it can give away. So each low mode is measured from where it is held (see followRest),
+// and only its movement around that place shrinks.
 void ModalBody::cascade() noexcept {
     float low = 0.0f;
     for (int k = 0; k < lowModes_; ++k) {
-        float& restRe = lowRestRe_[at(k)];
-        float& restIm = lowRestIm_[at(k)];
-        restRe += restFollow_ * (re_[at(k)] - restRe);
-        restIm += restFollow_ * (im_[at(k)] - restIm);
-        const float swingRe = re_[at(k)] - restRe;
-        const float swingIm = im_[at(k)] - restIm;
+        const float swingRe = re_[at(k)] - restRe_[at(k)];
+        const float swingIm = im_[at(k)] - restIm_[at(k)];
         low += swingRe * swingRe + swingIm * swingIm;
     }
     if (low < kSilentEnergy)
@@ -319,72 +300,50 @@ void ModalBody::cascade() noexcept {
     const float rate = cascadeRate_ * low / (low + kCascadeEnergy);
     const float keep = std::sqrt(1.0f - rate);
     for (int k = 0; k < lowModes_; ++k) {
-        re_[at(k)] = lowRestRe_[at(k)] + keep * (re_[at(k)] - lowRestRe_[at(k)]);
-        im_[at(k)] = lowRestIm_[at(k)] + keep * (im_[at(k)] - lowRestIm_[at(k)]);
+        re_[at(k)] = restRe_[at(k)] + keep * (re_[at(k)] - restRe_[at(k)]);
+        im_[at(k)] = restIm_[at(k)] + keep * (im_[at(k)] - restIm_[at(k)]);
     }
     const Float4 push = Float4::all(noiseScale_ * std::sqrt(rate * low) * randomValue(random_));
     for (int k = 0; k < modes_; k += 4)
         (Float4::load(&re_[at(k)]) + push * Float4::load(&noiseGain_[at(k)])).store(&re_[at(k)]);
 }
 
-// The bent plate stretches, and the stretching pushes back on every mode: a stiffness that grows
-// with the square of the bending, as in the von Karman plate, but through a few mixes of the modes
-// instead of all of their pairs. It stores energy and gives it back, so it only moves energy
-// between the modes: towards the high ones, which are many.
-// Stored energy per kg: (coupling/2) sum over r of (a_r b_r)^2, a_r and b_r two mixes of the bending.
-// Stepped with psi = sqrt(2 x stored + a little): the push over the sample is -dpsi/dq x the mean of
-// psi before and after, and psi moves by dpsi/dq x how far the modes moved. Then the energy psi
-// stores is exactly the work the push does, so it can never run away.
-void ModalBody::coupleBefore() noexcept {
-    constexpr float kLittle = 1e-12f; // (m/s)^2
-    Modes bend;
-    for (int k = 0; k < modes_; k += 4)
-        (Float4::load(&im_[at(k)]) * Float4::load(&curve_[at(k)])).store(&bend[at(k)]);
-    std::array<float, kProjections> pushA{}, pushB{};
-    float stored = 0.0f;
-    for (int r = 0; r < kProjections; ++r) {
-        Float4 sumA = Float4::all(0.0f);
-        Float4 sumB = Float4::all(0.0f);
-        for (int k = 0; k < modes_; k += 4) {
-            const Float4 b = Float4::load(&bend[at(k)]);
-            sumA = sumA + b * Float4::load(&projectA_[at(r)][at(k)]);
-            sumB = sumB + b * Float4::load(&projectB_[at(r)][at(k)]);
-        }
-        const float a = sumA.sum();
-        const float b = sumB.sum();
-        stored += 0.5f * coupling_ * a * a * b * b;
-        pushA[at(r)] = coupling_ * a * b * b;
-        pushB[at(r)] = coupling_ * a * a * b;
-    }
-    // The stretching's push on each mode, per unit of bending: dV/dbend.
+// Where each mode is held, followed slowly (kRestHz, well below the lowest mode): held still,
+// stepping sample by sample leaves both parts of its state a little off zero.
+void ModalBody::followRest() noexcept {
+    const Float4 follow = Float4::all(restFollow_);
     for (int k = 0; k < modes_; k += 4) {
-        Float4 push = Float4::all(0.0f);
-        for (int r = 0; r < kProjections; ++r)
-            push = push + Float4::all(pushA[at(r)]) * Float4::load(&projectA_[at(r)][at(k)]) +
-                   Float4::all(pushB[at(r)]) * Float4::load(&projectB_[at(r)][at(k)]);
-        push.store(&stretchPush_[at(k)]);
+        const Float4 re = Float4::load(&restRe_[at(k)]);
+        const Float4 im = Float4::load(&restIm_[at(k)]);
+        (re + follow * (Float4::load(&re_[at(k)]) - re)).store(&restRe_[at(k)]);
+        (im + follow * (Float4::load(&im_[at(k)]) - im)).store(&restIm_[at(k)]);
     }
-    psiRef_ = std::sqrt(2.0f * stored + kLittle);
-    imBefore_ = im_;
 }
 
-void ModalBody::coupleAfter() noexcept {
-    Float4 moved = Float4::all(0.0f); // dpsi/dq x how far the turn moved the modes, times psiRef
-    Float4 give = Float4::all(0.0f);  // how much a push of psi moves psi back, times psiRef^2
-    for (int k = 0; k < modes_; k += 4) {
-        const Float4 p = Float4::load(&stretchPush_[at(k)]);
-        moved = moved + p * Float4::load(&curve_[at(k)]) * (Float4::load(&im_[at(k)]) - Float4::load(&imBefore_[at(k)]));
-        give = give + p * p * Float4::load(&pushBend_[at(k)]);
+// The high modes' pitches drift a little, as a hard-hit cymbal's do, so each one rings over a band
+// instead of at one pitch, and the bands blend. Each sample every mode is turned a little further
+// or less far, by an angle that follows one of a few slow noises (a turn keeps its energy: the
+// cosine is taken a little short, so it can only lose a hair of it). Only the movement around
+// where the mode is held turns: turning a held bend would make it ring.
+void ModalBody::wander() noexcept {
+    std::array<float, kWanderVoices> noise{};
+    for (int v = 0; v < kWanderVoices; ++v) {
+        float& w = wander_[at(v)];
+        w += wanderFollow_ * (randomValue(random_) - w);
+        noise[at(v)] = w * wanderScale_;
     }
-    const float d = moved.sum() / psiRef_;
-    const float g = 0.5f * give.sum() / (psiRef_ * psiRef_);
-    const float next = (psi_ * (1.0f - g) + d) / (1.0f + g);
-    const Float4 scale = Float4::all(-0.5f * (next + psi_) / psiRef_);
-    psi_ = next;
+    const Float4 voices = Float4::load(noise.data()); // mode k follows noise k % 4
+    const Float4 one = Float4::all(1.0f);
+    const Float4 half = Float4::all(0.5f);
     for (int k = 0; k < modes_; k += 4) {
-        const Float4 p = scale * Float4::load(&stretchPush_[at(k)]);
-        (Float4::load(&re_[at(k)]) + p * Float4::load(&pushRe_[at(k)])).store(&re_[at(k)]);
-        (Float4::load(&im_[at(k)]) + p * Float4::load(&pushIm_[at(k)])).store(&im_[at(k)]);
+        const Float4 angle = Float4::load(&wanderAngle_[at(k)]) * voices;
+        const Float4 cosine = one - half * angle * angle;
+        const Float4 restRe = Float4::load(&restRe_[at(k)]);
+        const Float4 restIm = Float4::load(&restIm_[at(k)]);
+        const Float4 re = Float4::load(&re_[at(k)]) - restRe;
+        const Float4 im = Float4::load(&im_[at(k)]) - restIm;
+        (restRe + cosine * re - angle * im).store(&re_[at(k)]);
+        (restIm + cosine * im + angle * re).store(&im_[at(k)]);
     }
 }
 
@@ -496,14 +455,14 @@ void ModalBody::runTouched(const Context& ctx, bool soundIn) noexcept {
     };
 
     for (int i = 0; i < ctx.frames; ++i) {
-        const bool coupled = nonlinear_ && coupling_ > 0.0f;
-        if (coupled)
-            coupleBefore();
         turn(re_, im_);
-        if (nonlinear_ && cascadeRate_ > 0.0f)
-            cascade();
-        if (coupled)
-            coupleAfter();
+        if (nonlinear_) {
+            followRest();
+            if (cascadeRate_ > 0.0f)
+                cascade();
+            if (wanderDepth_ > 0.0f)
+                wander();
+        }
         if (soundIn) // air pressure, pushing the modes that move air
             add(re_, air_, in_[at(i)] * 2.0f * kPi * setting(param::body::Pitch) / static_cast<float>(ctx.sampleRate));
         for (Contact& c : contacts_) {

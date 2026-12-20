@@ -175,40 +175,35 @@ private:
     void runFree(const Context& ctx) noexcept;
     void runTouched(const Context& ctx, bool soundIn) noexcept;
     void blockSteady(const Context& ctx) noexcept;
-    void updateNonlinear(const Context& ctx) noexcept; // Cymbal: Cascade and Coupling
-    void cascade() noexcept;                           // one sample of each
-    void coupleBefore() noexcept; // Coupling: before the modes turn,
-    void coupleAfter() noexcept;  // and after
+    void updateNonlinear(const Context& ctx) noexcept; // Cymbal: Cascade, Wash decay, Wander
+    void followRest() noexcept;                        // one sample of each
+    void cascade() noexcept;
+    void wander() noexcept;
 
     const ModeTable& table_;
     int modes_;
     bool tense_; // has Tension and Glide
 
     // Cymbal only (experiments, see param::cymbal).
-    static constexpr int kProjections = 4;
+    static constexpr int kWanderVoices = 4; // one per lane of Float4
     bool cymbal_;
-    bool nonlinear_ = false;   // Cascade or Coupling is on
+    bool nonlinear_ = false;   // Cascade or Wander is on
     int lowModes_ = 0;         // Cascade: modes below this give their energy to those above
     float cascadeRate_ = 0.0f; // share of the low modes' energy given per sample, at full strength
     float noiseScale_ = 0.0f;  // turns the energy given into the size of the noise push
     Modes noiseGain_{};        // how the noise pushes each mode: 0 for the low ones
     Modes washBoost_{};        // Wash decay: louder as a mode dies sooner, so what it loses is heard
-    Modes lowRestRe_{};        // where each low mode is held (both parts of its state), slowly
-    Modes lowRestIm_{};        // followed: a pressed Stop bends it
-    float restFollow_ = 0.0f;  // share of the way lowRest_ moves per sample
-    // Coupling is stepped as in the nonlinear plate papers (scalar auxiliary variable): its stored
-    // energy is carried as psi_^2 / 2, which keeps it stable however hard it pushes.
-    float coupling_ = 0.0f;    // 1/(m^2 s^2): how hard the bent plate pushes back, per kg
-    float psi_ = 0.0f;         // m/s
-    float psiRef_ = 0.0f;      // sqrt(2 x stored energy + a little), before this sample's turn
-    Modes waveRatio_{};        // wave number / the lowest: how sharply each mode bends the plate
-    Modes curve_{};            // state -> bending: waveRatio / angular frequency
-    Modes pushRe_{};           // how a steady push over one sample moves each mode's state
-    Modes pushIm_{};
-    Modes pushBend_{};         // and how far it bends the plate, times waveRatio
-    Modes stretchPush_{};      // this sample's push from the stretching, per mode
-    Modes imBefore_{};
-    std::array<Modes, kProjections> projectA_{}, projectB_{};
+    // Where each mode is held (both parts of its state), slowly followed: a pressed Stop bends the
+    // cymbal, and that bend is not ringing. Cascade and Wander work on the movement around it.
+    Modes restRe_{};
+    Modes restIm_{};
+    float restFollow_ = 0.0f;  // share of the way the rest moves per sample
+    float wanderDepth_ = 0.0f;  // how far the high modes' pitches drift, as a share of themselves (rms)
+    float wanderFollow_ = 0.0f; // of the noises' low-pass, per sample
+    float wanderScale_ = 0.0f;  // makes the low-passed noises' mean square 1
+    std::array<float, kWanderVoices> wander_{};
+    Modes wanderSign_{};       // which way each mode drifts with its noise
+    Modes wanderAngle_{};      // radians per sample per unit of noise: 0 for the low modes
     std::uint32_t random_ = 0x9E3779B9u;
     std::vector<Contact> contacts_;
 

@@ -43,15 +43,14 @@ calculation itself, so they change the sound the way they would on a real drum.
   patch of a tabla does.
 * **Rattle** buzzes as loud as the sound linked into it is above its `Gap`, so snare wires follow the skin: they stop
   when a hand mutes it.
-* **Cascade** and **Coupling** (Cymbal only, experiments) make a hard hit less like a bell, as a real cymbal's
-  nonlinear vibration does. Both are off at 0. `Cascade`: the modes below 8 times the pitch give energy away, faster
-  the harder they ring, and it arrives in the higher modes as noise (the total stays the same). `Coupling`: the bent
-  plate stretches and pushes back on every mode, as in the von Kármán plate model, through 4 mixes of the modes; it is
-  stepped with a scalar auxiliary variable, so it stays stable at any strength. `Wash decay` limits how long the modes
-  above the split ring, so the noise they are given blends into smooth noise instead of ringing as tones (their ring
-  widths overlap); they are heard louder the sooner they die, and the low modes much quieter, since a thin plate's low
-  modes hardly radiate: they hold the energy and feed the high ones. The *Hi-Hat B (Cascade)* and
-  *Hi-Hat C (Coupling)* presets use them. `totem_synth_lab FILE.wav hihat SETTING VALUE ...` renders the hi-hat demo
+* **Cascade**, **Wash decay** and **Wander** (Cymbal only, experiments) make a hard hit less like a bell, as a real
+  cymbal's nonlinear vibration does. `Cascade`: the modes below 8 times the pitch give energy away, faster the harder
+  they ring, and it arrives in the higher modes as noise (the total stays the same); the low modes are then heard much
+  quieter, since a thin plate's low modes hardly radiate: they hold the energy and feed the high ones. The high modes
+  ring too long and too narrowly to blend the noise, so it would come out as tones; two ways to widen them:
+  `Wash decay` limits how long they ring (heard louder the sooner they die), `Wander` makes their pitches drift a
+  little. The *Hi-Hat B (Cascade)* preset uses Wash decay, *Hi-Hat C (Wander)* uses Wander. (An earlier `Coupling`,
+  a cheap von Kármán plate, is in the git history: it gathered the energy into single modes instead of spreading it.) `totem_synth_lab FILE.wav hihat SETTING VALUE ...` renders the hi-hat demo
   with other cymbal settings.
 * **Stop** is something the body rests on or clashes with: the bottom cymbal of a hi-hat. `Open` sets the gap to it
   (below the touch point it presses in), and it travels there at most at `Speed`. Closing fast, the two clap together

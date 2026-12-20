@@ -139,12 +139,13 @@ namespace pedal { enum { Zone }; }
 namespace body { enum { Pitch, Decay, HighDamping, Weight, Centre, Overtones, Tension, Glide }; } // Head, Bar, Cymbal
 // A Cymbal's own settings after the shared five. Both make a hard hit less bell-like (experiments):
 //   Cascade   energy leaks from the low modes into the high ones as noise, the faster the harder it rings
-//   Coupling  the modes push each other as the plate bends, as a real thin cymbal does
+//   Wander    the high modes' pitches drift a little, so each rings over a band instead of at a
+//             pitch, and the noise in them blends instead of ringing as tones
 //   Wash decay  the longest the modes above the cascade's split ring, so the noise in them blends
 //               into smooth noise instead of ringing as tones (1000 ms: no limit). They are heard
-//               louder the sooner they die, and the low modes, which then only hold the energy,
-//               much quieter
-namespace cymbal { enum { Cascade = param::body::Centre + 1, Coupling, WashDecay }; }
+//               louder the sooner they die
+// With Cascade on, the low modes only hold the energy, and are heard much quieter.
+namespace cymbal { enum { Cascade = param::body::Centre + 1, Wander, WashDecay }; }
 namespace tube { enum { Pitch, Decay, Overtones, Shape, FollowPitch }; }
 namespace noise { enum { Attack, Decay, Tone, Focus }; }
 namespace rattle { enum { Tone, Focus, Gap, Release }; }
@@ -161,6 +162,6 @@ SynthPatch makeSnare();
 SynthPatch makeMarimba(); // pad pitch 0 = C4
 SynthPatch makeHiHat();   // the lowest third of the strip is the pedal
 SynthPatch makeHiHatCascade(); // experiment B: the hi-hat with Cascade
-SynthPatch makeHiHatCoupled(); // experiment C: the hi-hat with Coupling
+SynthPatch makeHiHatWander();  // experiment C: Cascade, its tones blended by Wander
 
 } // namespace totem

@@ -150,8 +150,8 @@ void InstrumentPanel::draw(app::DrumMachine& machine) {
             useInstrument(machine, pad_, makeHiHat(), 0.0f);
         if (ImGui::Selectable("Hi-Hat B (Cascade)"))
             useInstrument(machine, pad_, makeHiHatCascade(), 0.0f);
-        if (ImGui::Selectable("Hi-Hat C (Coupling)"))
-            useInstrument(machine, pad_, makeHiHatCoupled(), 0.0f);
+        if (ImGui::Selectable("Hi-Hat C (Wander)"))
+            useInstrument(machine, pad_, makeHiHatWander(), 0.0f);
         ImGui::EndCombo();
     }
     float pitch = machine.padPitch(pad_);
