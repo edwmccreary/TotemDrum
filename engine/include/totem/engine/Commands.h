@@ -1,6 +1,7 @@
 #pragma once
 
 #include "totem/engine/Clock.h"
+#include "totem/engine/Instrument.h"
 #include "totem/engine/PadSettings.h"
 
 #include <cstdint>
@@ -13,7 +14,7 @@ class SynthProgram;
 
 // Messages sent *to* the audio thread. Plain data so they can travel through an SpscQueue.
 enum class CommandType : std::uint8_t {
-    NoteOn,       // pad, value = velocity 0..1
+    NoteOn,       // pad, value = velocity 0..1, pitch (kDefaultPitch = the pad's own)
     NoteOff,      // pad
     PadPressure,  // pad, value = pressure 0..1 (continuous, from the pressure-sensitive pad)
     PadControl,   // pad, control = one of kPadControls, value 0..1 (see Instrument.h)
@@ -22,6 +23,7 @@ enum class CommandType : std::uint8_t {
     AssignSample, // pad, sample (may be nullptr to clear)
     SetPadProgram, // pad, program: play this instead of the sample (nullptr = the sample again)
     SetPadParam,  // pad, param, value
+    SetPadLevelTarget, // pad, target: what kLevelControl changes on that pad
     SetTempo,     // value = BPM (internal clock)
     SetClockSource,
     SetSong,      // song (the audio thread plays it from now on; the sender retires the old one)
@@ -47,8 +49,10 @@ struct Command {
     std::uint8_t pad = 0;
     std::uint8_t control = 0;
     PadParam param{};
+    LevelTarget target{};
     ClockSource clockSource{};
     float value = 0.0f;
+    float pitch = kDefaultPitch;
     const Sample* sample = nullptr;
     CompiledSong* song = nullptr;
     SynthProgram* program = nullptr;
@@ -61,10 +65,17 @@ inline Command make(CommandType t) {
     c.type = t;
     return c;
 }
-inline Command noteOn(int pad, float velocity) {
+inline Command noteOn(int pad, float velocity, float pitch = kDefaultPitch) {
     Command c = make(CommandType::NoteOn);
     c.pad = static_cast<std::uint8_t>(pad);
     c.value = velocity;
+    c.pitch = pitch;
+    return c;
+}
+inline Command setPadLevelTarget(int pad, LevelTarget target) {
+    Command c = make(CommandType::SetPadLevelTarget);
+    c.pad = static_cast<std::uint8_t>(pad);
+    c.target = target;
     return c;
 }
 inline Command noteOff(int pad) {
@@ -138,13 +149,15 @@ enum class EventType : std::uint8_t {
     TransportStateChanged, // value = TransportState
     RecordingChanged,      // value = 1 recording/armed, 0 off
     TempoChanged,          // value = BPM
+    PadFreePlayChanged,    // pad, value: 1 = free play (the engine changed it, see RecordClearPad)
 
     // Live playing to record into the song (the control thread writes it; see TakeRecorder).
     // id = sequence id, position = tick in that sequence, reverse = it was playing backwards.
-    RecordNoteOn,   // pad, value = velocity
+    RecordNoteOn,   // pad, value = velocity, pitch
     RecordNoteOff,  // pad (sent for every recorded note-on, at the latest when the playhead stops)
     RecordPressure, // pad, value = pressure
     RecordControl,  // pad, control, value as for CommandType::PadControl
+    RecordClearPad, // pad: a pad in free play is being recorded afresh; empty its channels
 };
 
 struct EngineEvent {
@@ -152,6 +165,7 @@ struct EngineEvent {
     std::uint8_t pad = 0;
     std::uint8_t control = 0;
     float value = 0.0f;
+    float pitch = kDefaultPitch;
     std::int64_t position = 0;
     std::uint32_t id = 0;
     bool reverse = false;

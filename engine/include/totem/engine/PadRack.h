@@ -44,6 +44,11 @@ public:
         synth.setPadParam(pad, param, value);
     }
 
+    void setLevelTarget(int pad, const LevelTarget& target) noexcept {
+        sampler.setLevelTarget(pad, target);
+        synth.setLevelTarget(pad, target);
+    }
+
     Sampler sampler;
     PercussionSynth synth;
 };

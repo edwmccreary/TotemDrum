@@ -7,6 +7,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <random>
@@ -251,7 +252,7 @@ TEST_CASE("Hand drum: deep in the centre, bright at the edge, wherever the centr
 }
 
 TEST_CASE("A finger position that arrives after the strike ends in the same sound") {
-    for (SynthPatch patch : {makeHandDrum(), makeMarimba(), Plain(NodeType::Head).patch}) {
+    for (SynthPatch patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), Plain(NodeType::Head).patch}) {
         // Two things can't be put right afterwards: the hardness of the strike (Edge setting), and
         // the pitch bend so far (Tension), which leaves the waves shifted but sounding the same.
         patch.set(patch.findType(NodeType::Striker)->id, param::striker::Edge, 0.0f);
@@ -281,7 +282,8 @@ TEST_CASE("A finger position that arrives after the strike ends in the same soun
 }
 
 TEST_CASE("A resting hand shortens the sound, and lets modes ring that are still under it") {
-    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba()}) {
+    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare()}) {
+        INFO(patch.name);
         Player open(patch), muted(patch);
         muted.params.controls.handAmount = 0.8f;
         const Signal a = open.hit(0.8f, 0.6), b = muted.hit(0.8f, 0.6);
@@ -333,33 +335,208 @@ TEST_CASE("Pad pitch, side motion and tension") {
     CHECK(waves(1.0f) > waves(0.1f));
 }
 
+TEST_CASE("Tabla dayan: overtones on whole multiples, and a resting finger takes out the lowest") {
+    const double f = 293.66;
+    Player open(makeTablaDayan());
+    open.params.controls.position = 0.8f; // between the patch and the rim: every mode
+    const Signal a = open.hit(0.8f, 0.7);
+    for (int n : {2, 3, 4}) {
+        INFO("harmonic ", n);
+        CHECK(levelAt(a, n * f, 0.1, 0.6) > 5.0 * levelAt(a, (n + 0.5) * f, 0.1, 0.6));
+    }
+    // Na: a finger resting halfway out dampens the lowest mode much more than the ones above.
+    Player na(makeTablaDayan());
+    na.params.controls.position = 0.97f;
+    na.params.controls.handPosition = 0.72f;
+    na.params.controls.handAmount = 0.5f;
+    Player tin(makeTablaDayan());
+    tin.params.controls.position = 0.97f;
+    const Signal b = na.hit(0.8f, 0.5), c = tin.hit(0.8f, 0.5);
+    auto lowestShare = [f](const Signal& s) {
+        double above = 0.0;
+        for (int n = 2; n <= 5; ++n)
+            above += levelAt(s, n * f, 0.05, 0.4);
+        return levelAt(s, f, 0.05, 0.4) / above;
+    };
+    MESSAGE("dayan lowest share, finger resting: ", lowestShare(b), ", open: ", lowestShare(c));
+    CHECK(lowestShare(b) < 0.5 * lowestShare(c));
+}
+
+TEST_CASE("Tabla bayan: pressing the pad bends the pitch up while it rings") {
+    const double f = 98.0, fifth = 98.0 * std::pow(2.0, 7.0 / 12.0);
+    Player loose(makeTablaBayan()), pressed(makeTablaBayan());
+    loose.params.controls.position = pressed.params.controls.position = 0.6f;
+    Signal a = loose.hit(0.7f, 0.2), b = pressed.hit(0.7f, 0.2);
+    pressed.params.controls.pressure = 1.0f; // after the strike, as the palm presses in
+    loose.render(a, 24000);
+    pressed.render(b, 24000);
+    MESSAGE("bayan at ", f, " Hz: ", levelAt(a, f, 0.35, 0.7), " vs ", levelAt(a, fifth, 0.35, 0.7),
+            "; pressed: ", levelAt(b, f, 0.35, 0.7), " vs ", levelAt(b, fifth, 0.35, 0.7));
+    CHECK(levelAt(a, f, 0.35, 0.7) > 5.0 * levelAt(a, fifth, 0.35, 0.7));
+    CHECK(levelAt(b, fifth, 0.35, 0.7) > 5.0 * levelAt(b, f, 0.35, 0.7));
+}
+
+TEST_CASE("Snare: the wires buzz while the skin rings, and stop with it") {
+    SynthPatch quiet = makeSnare();
+    for (PatchLink& l : quiet.links)
+        if (l.from == quiet.findType(NodeType::Rattle)->id)
+            l.amount = 0.0f;
+    Player with(makeSnare()), without(quiet);
+    with.params.controls.position = without.params.controls.position = 0.4f;
+    const Signal a = with.hit(0.8f, 0.4), b = without.hit(0.8f, 0.4);
+    MESSAGE("snare brightness with wires ", brightness(a), " Hz, without ", brightness(b), " Hz");
+    CHECK(brightness(a) > 2.0 * brightness(b));
+    // A hand laid on the skin stops the buzz too.
+    Player muted(makeSnare());
+    muted.params.controls.position = 0.4f;
+    Signal c = muted.hit(0.8f, 0.05);
+    muted.params.controls.handAmount = 1.0f;
+    muted.render(c, static_cast<int>(0.35 * kRate));
+    MESSAGE("snare 0.2-0.4 s: ringing ", rms(a, 0.2, 0.4), ", muted ", rms(c, 0.2, 0.4));
+    CHECK(rms(c, 0.2, 0.4) < 0.1 * rms(a, 0.2, 0.4));
+}
+
+// Without the sound of one node.
+SynthPatch without(SynthPatch patch, std::uint16_t node) {
+    for (PatchLink& l : patch.links)
+        if (l.from == node)
+            l.amount = 0.0f;
+    return patch;
+}
+
+TEST_CASE("Cymbal: a dense, inharmonic set of modes, the edge moving most") {
+    std::array<float, synth::kMaxModes> edge{}, bell{};
+    synth::modeShapesAt(NodeType::Cymbal, 1.0f, edge.data());
+    synth::modeShapesAt(NodeType::Cymbal, 0.05f, bell.data());
+    double atEdge = 0.0, atBell = 0.0;
+    for (std::size_t k = 0; k < edge.size(); ++k) {
+        atEdge += edge[k] * edge[k];
+        atBell += bell[k] * bell[k];
+    }
+    CHECK(atEdge > 4.0 * atBell);
+    CHECK(synth::modeCount(NodeType::Cymbal) == synth::kMaxModes);
+    CHECK(synth::stripRadius(NodeType::Cymbal) == 1.0f);
+    // Plays from about the pitch to 30 times it.
+    Player player(makeHiHat());
+    player.params.controls.position = 0.8f;
+    const Signal s = player.hit(0.8f, 0.5);
+    MESSAGE("open hi-hat brightness ", brightness(s), " Hz");
+    CHECK(brightness(s) > 3000.0);
+}
+
+TEST_CASE("Hi-hat: open rings, closed is a short tick, and half open sizzles") {
+    auto play = [](float pedal, bool withSizzle = true) {
+        SynthPatch patch = makeHiHat();
+        if (!withSizzle)
+            patch = without(patch, patch.findType(NodeType::Stop)->id);
+        Player player(patch);
+        player.params.controls.position = 0.7f;
+        player.params.controls.pedal = pedal;
+        return player.hit(0.8f, 1.0);
+    };
+    const Signal open = play(0.0f), half = play(0.3f), closed = play(1.0f);
+    MESSAGE("hi-hat peak open ", peak(open), ", half ", peak(half), ", closed ", peak(closed));
+    MESSAGE("hi-hat 0.15-0.4 s: open ", rms(open, 0.15, 0.4), ", half ", rms(half, 0.15, 0.4), ", closed ",
+            rms(closed, 0.15, 0.4));
+    MESSAGE("hi-hat 0-0.05 s: open ", rms(open, 0.0, 0.05), ", half ", rms(half, 0.0, 0.05), ", closed ",
+            rms(closed, 0.0, 0.05));
+    CHECK(rms(closed, 0.15, 0.4) < 0.05 * rms(open, 0.15, 0.4));
+    CHECK(rms(closed, 0.0, 0.05) > 0.1 * rms(open, 0.0, 0.05)); // still a clear tick
+    CHECK(peak(closed) > 0.1f);
+    // Half open, the cymbals beat against each other: that is most of what is heard early on.
+    const Signal quiet = play(0.3f, false);
+    MESSAGE("half open 0-0.1 s with the clash ", rms(half, 0.0, 0.1), ", without ", rms(quiet, 0.0, 0.1),
+            "; brightness ", brightness(half), " vs open ", brightness(open));
+    CHECK(rms(half, 0.0, 0.1) > 1.3 * rms(quiet, 0.0, 0.1));
+    CHECK(rms(half, 0.15, 0.4) < rms(open, 0.15, 0.4)); // and it dies sooner than open
+}
+
+TEST_CASE("Hi-hat: the pedal claps the cymbals together, louder the quicker") {
+    auto press = [](double seconds) { // from open to closed
+        Player player(makeHiHat());
+        Signal s;
+        player.program->wake();
+        player.render(s, static_cast<int>(0.05 * kRate)); // open
+        s.clear();
+        const int steps = std::max(1, static_cast<int>(seconds * 1000.0));
+        for (int i = 1; i <= steps; ++i) {
+            player.params.controls.pedal = static_cast<float>(i) / static_cast<float>(steps);
+            player.program->wake();
+            player.render(s, static_cast<int>(kRate / 1000.0));
+        }
+        player.render(s, static_cast<int>(0.3 * kRate));
+        return s;
+    };
+    const Signal stomp = press(0.0), slow = press(0.4);
+    MESSAGE("chick peak: stomped ", peak(stomp), ", pressed slowly ", peak(slow));
+    CHECK(peak(stomp) > 0.1f);
+    CHECK(peak(slow) < 0.5f * peak(stomp));
+    // Lifting the foot again makes next to nothing.
+    Player player(makeHiHat());
+    Signal s;
+    player.program->wake();
+    player.render(s, static_cast<int>(0.05 * kRate));
+    player.params.controls.pedal = 1.0f;
+    player.render(s, static_cast<int>(0.5 * kRate));
+    s.clear();
+    player.params.controls.pedal = 0.0f;
+    player.program->wake();
+    player.render(s, static_cast<int>(0.2 * kRate));
+    MESSAGE("opening peak ", peak(s));
+    CHECK(peak(s) < 0.3f * peak(stomp));
+}
+
 TEST_CASE("Any settings stay stable") {
     std::mt19937 random(1);
     std::uniform_real_distribution<float> unit(0.0f, 1.0f);
     for (double rate : {44100.0, 48000.0, 96000.0})
         for (int round = 0; round < 60; ++round) {
             const bool alone = round % 3 == 0; // without a tube, which can go on collecting sound
-            SynthPatch patch = alone ? Plain(round % 2 ? NodeType::Head : NodeType::Bar).patch
-                                     : round % 3 == 1 ? makeHandDrum() : makeMarimba();
+            const SynthPatch presets[] = {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeHiHat()};
+            SynthPatch patch = alone ? Plain(std::array{NodeType::Head, NodeType::Bar, NodeType::Cymbal}[static_cast<std::size_t>(round / 3 % 3)]).patch
+                                     : presets[static_cast<std::size_t>(round) % std::size(presets)];
             for (PatchNode& n : patch.nodes)
                 if (n.type != NodeType::Output)
                     for (float& v : n.params)
                         v = unit(random) < 0.3f ? std::round(unit(random)) : unit(random); // extremes too
+            INFO(patch.name, " at ", rate, " Hz, round ", round);
+            std::string settings; // shown if it fails
+            for (const PatchNode& n : patch.nodes) {
+                settings += std::string("\n") + nodeInfo(n.type).name + ":";
+                for (std::size_t i = 0; i < nodeInfo(n.type).params.size(); ++i)
+                    settings += " " + std::string(nodeInfo(n.type).params[i].name) + "=" + std::to_string(patch.get(n.id, static_cast<int>(i)));
+            }
+            INFO(settings);
             Player player(patch, rate);
             Signal out;
             for (int block = 0; block < 60; ++block) {
                 player.params.controls = {unit(random), unit(random), unit(random), unit(random), unit(random),
-                                          2.0f * unit(random) - 1.0f};
+                                          2.0f * unit(random) - 1.0f, unit(random) < 0.5f ? 0.0f : unit(random)};
+                player.program->wake();
                 if (block < 20 && block % 3 == 0)
                     player.program->strike(1.0f);
                 player.render(out, 1 + static_cast<int>(unit(random) * 400.0f));
             }
-            const float loudest = peak(out);
+            // Loudness in 50 ms windows. It can still rise a little after the strikes, without the
+            // sound growing: modes that are nearly in tune with each other (Overtones just under 1)
+            // beat slowly, and come into step later on.
+            const auto window = static_cast<std::size_t>(0.05 * rate);
+            auto loudest = [window](const Signal& x) {
+                double most = 0.0;
+                for (std::size_t i = 0; i + window <= x.size(); i += window / 2) {
+                    double sum = 0.0;
+                    for (std::size_t j = i; j < i + window; ++j)
+                        sum += static_cast<double>(x[j]) * x[j];
+                    most = std::max(most, std::sqrt(sum / static_cast<double>(window)));
+                }
+                return most;
+            };
+            const double before = loudest(out);
             Signal rest;
             player.render(rest, static_cast<int>(rate));
             out.insert(out.end(), rest.begin(), rest.end());
             REQUIRE(std::all_of(out.begin(), out.end(), [](float x) { return std::isfinite(x); }));
-            CHECK(peak(rest) <= (alone ? 1.1f : 5.0f) * loudest); // nothing grows once the strikes stop
+            CHECK(loudest(rest) <= (alone ? 1.25 : 5.0) * before); // nothing grows once the strikes stop
         }
 }
 
@@ -419,7 +596,7 @@ TEST_CASE("Force input: a measured push plays the drum") {
 }
 
 TEST_CASE("Preset loudness") {
-    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba()})
+    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeHiHat()})
         for (float position : {0.1f, 0.3f, 0.5f}) {
             Player player(patch);
             player.params.controls.position = position;
@@ -456,3 +633,4 @@ TEST_CASE("Engine: pads switch between samples and instruments") {
     CHECK(std::abs(l.back()) < 0.01f);
     CHECK(engine.activeVoiceCount() == 0);
 }
+

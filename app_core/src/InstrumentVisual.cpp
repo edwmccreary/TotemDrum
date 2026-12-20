@@ -1,0 +1,1092 @@
+#include "totem/app/InstrumentVisual.h"
+
+#include "totem/app/DrumMachine.h"
+#include "totem/app/Screen.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace totem::app {
+
+namespace {
+
+constexpr float kPi = 3.14159265f;
+constexpr auto kWidth = static_cast<float>(kScreenWidth);
+constexpr auto kHeight = static_cast<float>(kScreenHeight);
+
+// Slow motion: the lowest mode of a 100 Hz drum turns this often per second on the screen.
+constexpr float kSlowMotionHz = 1.5f;
+// Brightness covers this many tenfold steps of speed, so the whole decay can be seen.
+constexpr float kDecades = 3.0f;
+// Speed that shows at full brightness, in units of referenceSpeed().
+constexpr float kFullBrightness = 4.0f;
+constexpr double kStrikeSeconds = 0.7;      // a striker stays this long
+constexpr double kFollowSeconds = 0.04;     // and follows the late finger position this long
+constexpr float kCardX = 578.0f;            // the cards on the right
+constexpr float kCardW = 206.0f;
+
+float settingValue(const NodeView& node, int param) {
+    const auto& params = nodeInfo(node.type).params;
+    if (param < 0 || static_cast<std::size_t>(param) >= params.size())
+        return 0.0f;
+    return params[static_cast<std::size_t>(param)].toValue(node.params[static_cast<std::size_t>(param)]);
+}
+
+// 0 at lo, 1 at hi, evenly per octave.
+float logPosition(float x, float lo, float hi) {
+    if (x <= 0.0f)
+        return 0.0f;
+    return std::clamp(std::log(x / lo) / std::log(hi / lo), 0.0f, 1.0f);
+}
+
+// Low = red, high = violet, like light.
+float pitchHue(float hz, float lo = 50.0f, float hi = 1500.0f) { return 0.8f * logPosition(hz, lo, hi); }
+
+// 0..1 brightness for a level, over kDecades tenfold steps below `full`.
+float brightness(float level, float full = 1.0f) {
+    if (level <= 0.0f)
+        return 0.0f;
+    return std::clamp(1.0f + std::log10(level / full) / kDecades, 0.0f, 1.0f);
+}
+
+// A speed of the surface: warm moving up, cool moving down, brighter the faster.
+Colour fieldColour(float speed) {
+    const float b = brightness(std::abs(speed), kFullBrightness);
+    if (b <= 0.0f)
+        return {0.0f, 0.0f, 0.0f, 1.0f};
+    const float hue = speed > 0.0f ? 0.0f + 0.16f * b : 0.74f - 0.24f * b;
+    const float white = b * b * b * b;
+    return hsv(hue, 1.0f - 0.75f * white, std::pow(b, 1.3f));
+}
+
+Vec2 rotate(Vec2 v, float angle) {
+    const float c = std::cos(angle), s = std::sin(angle);
+    return {v.x * c - v.y * s, v.x * s + v.y * c};
+}
+
+Vec2 perpendicular(Vec2 v) { return {-v.y, v.x}; }
+
+const NodeView* firstOfType(const InstrumentView& view, NodeType type) {
+    for (int i = 0; i < view.nodeCount; ++i)
+        if (view.nodes[static_cast<std::size_t>(i)].type == type)
+            return &view.nodes[static_cast<std::size_t>(i)];
+    return nullptr;
+}
+
+// Filled shapes that may have dents: a fan of triangles from `centre`.
+void fan(Canvas& canvas, Vec2 centre, const std::vector<Vec2>& rim, Colour colour) {
+    std::vector<Vec2> points;
+    points.reserve(rim.size() + 1);
+    points.push_back(centre);
+    points.insert(points.end(), rim.begin(), rim.end());
+    std::vector<Colour> colours(points.size(), colour);
+    std::vector<std::uint16_t> triangles;
+    for (std::size_t i = 0; i < rim.size(); ++i) {
+        triangles.push_back(0);
+        triangles.push_back(static_cast<std::uint16_t>(1 + i));
+        triangles.push_back(static_cast<std::uint16_t>(1 + (i + 1) % rim.size()));
+    }
+    canvas.mesh(points, colours, triangles);
+}
+
+void annulus(Canvas& canvas, Vec2 centre, float inner, float outer, Colour colour) {
+    constexpr int kSteps = 96;
+    std::vector<Vec2> points;
+    std::vector<std::uint16_t> triangles;
+    for (int i = 0; i < kSteps; ++i) {
+        const float a = 2.0f * kPi * static_cast<float>(i) / kSteps;
+        const Vec2 d{std::sin(a), -std::cos(a)};
+        points.push_back(centre + d * inner);
+        points.push_back(centre + d * outer);
+        const auto j = static_cast<std::uint16_t>(2 * i);
+        const auto n = static_cast<std::uint16_t>(2 * ((i + 1) % kSteps));
+        triangles.insert(triangles.end(), {j, static_cast<std::uint16_t>(j + 1), n, n, static_cast<std::uint16_t>(j + 1),
+                                           static_cast<std::uint16_t>(n + 1)});
+    }
+    std::vector<Colour> colours(points.size(), colour);
+    canvas.mesh(points, colours, triangles);
+}
+
+// An ellipse, or with exponent below 2 a rounded diamond, pointed star below 1.
+std::vector<Vec2> superellipse(Vec2 centre, Vec2 axis, float along, float across, float exponent, int steps = 48) {
+    const Vec2 side = perpendicular(axis);
+    std::vector<Vec2> out;
+    out.reserve(static_cast<std::size_t>(steps));
+    const float power = 2.0f / exponent;
+    for (int i = 0; i < steps; ++i) {
+        const float t = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(steps);
+        const float c = std::cos(t), s = std::sin(t);
+        const float x = along * std::copysign(std::pow(std::abs(c), power), c);
+        const float y = across * std::copysign(std::pow(std::abs(s), power), s);
+        out.push_back(centre + axis * x + side * y);
+    }
+    return out;
+}
+
+void rectangle(Canvas& canvas, float x, float y, float w, float h, Colour fillColour, Colour edge, float width) {
+    const Vec2 corners[] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
+    if (fillColour.a > 0.0f)
+        canvas.fill(corners, fillColour);
+    if (edge.a > 0.0f)
+        canvas.polyline(corners, edge, width, true);
+}
+
+} // namespace
+
+float InstrumentVisual::random() noexcept {
+    random_ ^= random_ << 13;
+    random_ ^= random_ >> 17;
+    random_ ^= random_ << 5;
+    return static_cast<float>(random_ & 0xFFFFFF) / static_cast<float>(0xFFFFFF);
+}
+
+// --- Tables -------------------------------------------------------------------------------------
+
+void InstrumentVisual::buildHeadTables(NodeType type) {
+    const int modes = synth::modeCount(type);
+    radial_.assign(static_cast<std::size_t>((kRings + 1) * synth::kMaxModes), 0.0f);
+    for (int k = 0; k < modes; ++k) {
+        lines_[static_cast<std::size_t>(k)] = std::min(synth::modeLines(type, k), kMaxLines - 1);
+        for (int ring = 0; ring <= kRings; ++ring)
+            radial_[static_cast<std::size_t>(ring * synth::kMaxModes + k)] =
+                synth::modeRadial(type, k, static_cast<float>(ring) / kRings);
+    }
+    angular_.assign(static_cast<std::size_t>(kSpokes * kMaxLines), 0.0f);
+    for (int spoke = 0; spoke < kSpokes; ++spoke)
+        for (int m = 0; m < kMaxLines; ++m)
+            angular_[static_cast<std::size_t>(spoke * kMaxLines + m)] =
+                std::cos(static_cast<float>(m) * 2.0f * kPi * static_cast<float>(spoke) / kSpokes);
+
+    auto at = [](int ring, int spoke) { return static_cast<std::uint16_t>(1 + (ring - 1) * kSpokes + spoke % kSpokes); };
+    headTriangles_.clear();
+    for (int s = 0; s < kSpokes; ++s)
+        headTriangles_.insert(headTriangles_.end(), {0, at(1, s), at(1, s + 1)});
+    for (int ring = 1; ring < kRings; ++ring)
+        for (int s = 0; s < kSpokes; ++s)
+            headTriangles_.insert(headTriangles_.end(), {at(ring, s), at(ring + 1, s), at(ring + 1, s + 1), at(ring, s),
+                                                         at(ring + 1, s + 1), at(ring, s + 1)});
+    headType_ = type;
+    headReady_ = true;
+}
+
+void InstrumentVisual::buildBarTables() {
+    barShapes_.assign(static_cast<std::size_t>((kSlices + 1) * synth::kMaxModes), 0.0f);
+    for (int i = 0; i <= kSlices; ++i)
+        synth::modeShapesAt(NodeType::Bar, 2.0f * static_cast<float>(i) / kSlices - 1.0f,
+                            &barShapes_[static_cast<std::size_t>(i * synth::kMaxModes)]);
+    barTriangles_.clear();
+    for (int i = 0; i < kSlices; ++i) {
+        const auto a = static_cast<std::uint16_t>(2 * i);
+        barTriangles_.insert(barTriangles_.end(), {a, static_cast<std::uint16_t>(a + 1), static_cast<std::uint16_t>(a + 2),
+                                                   static_cast<std::uint16_t>(a + 2), static_cast<std::uint16_t>(a + 1),
+                                                   static_cast<std::uint16_t>(a + 3)});
+    }
+    barReady_ = true;
+}
+
+// --- Drawing ------------------------------------------------------------------------------------
+
+void InstrumentVisual::draw(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds) {
+    const float dt = lastSeconds_ < 0.0 ? 0.0f : static_cast<float>(std::clamp(seconds - lastSeconds_, 0.0, 0.1));
+    lastSeconds_ = seconds;
+    if (view.hits != hits_) {
+        hits_ = view.hits;
+        hitAt_ = seconds;
+        hitVelocity_ = view.velocity;
+    }
+    if (view.pad != pad_) {
+        pad_ = view.pad;
+        strikes_.clear();
+        sparks_.clear();
+        strikeCounts_.clear();
+        phase_.fill(0.0f);
+        direction_.fill(1.0f);
+        peakEnergy_ = 0.0f;
+        haveStrike_ = false;
+        bodyId_ = 0;
+    }
+
+    if (view.pad < 0) {
+        canvas.text({kWidth / 2.0f, kHeight / 2.0f}, 60.0f, {0.5f, 0.5f, 0.5f, 1.0f}, "main");
+        canvas.text({kWidth / 2.0f, kHeight * 0.66f}, 20.0f, {0.35f, 0.35f, 0.35f, 1.0f}, "strike a pad");
+        return;
+    }
+    char label[16];
+    std::snprintf(label, sizeof(label), "PAD %d", view.pad + 1);
+    canvas.text({40.0f, 18.0f}, 16.0f, {0.55f, 0.55f, 0.55f, 1.0f}, label);
+
+    if (view.synth) {
+        track(view, seconds, dt);
+        drawSynth(canvas, view, touch, seconds, dt);
+    } else {
+        drawSample(canvas, view, touch, seconds);
+    }
+}
+
+void InstrumentVisual::track(const InstrumentView& view, double seconds, float dt) {
+    const BodyView* body = view.bodyCount > 0 ? &view.bodies[0] : nullptr;
+    if (body != nullptr && body->id != bodyId_) {
+        bodyId_ = body->id;
+        phase_.fill(0.0f);
+        peakEnergy_ = 0.0f;
+    }
+
+    // New strikes.
+    for (int i = 0; i < view.nodeCount; ++i) {
+        const NodeView& n = view.nodes[static_cast<std::size_t>(i)];
+        if (n.type != NodeType::Striker && n.type != NodeType::Noise)
+            continue;
+        auto seen = std::find_if(strikeCounts_.begin(), strikeCounts_.end(), [&](const auto& s) { return s.first == n.id; });
+        if (seen == strikeCounts_.end()) {
+            // First sight, usually because this pad was just struck: show that strike.
+            strikeCounts_.emplace_back(n.id, n.strikes);
+            if (n.strikes == 0 || seconds - hitAt_ > 0.1)
+                continue;
+        } else {
+            if (n.strikes == seen->second)
+                continue;
+            const bool more = n.strikes > seen->second;
+            seen->second = n.strikes;
+            if (!more) // the instrument was rebuilt
+                continue;
+        }
+        if (n.type == NodeType::Striker) {
+            Strike s;
+            s.striker = n.id;
+            s.at = seconds;
+            s.velocity = n.velocity;
+            s.params = n.params;
+            strikes_.push_back(s);
+            if (body != nullptr && n.touches == body->id) {
+                phase_.fill(0.0f);
+                peakEnergy_ = 0.0f;
+            }
+        } else { // Noise: a burst of sparks at the strike
+            const float decay = settingValue(n, param::noise::Decay) * 0.001f;
+            const float hue = pitchHue(settingValue(n, param::noise::Tone), 200.0f, 16000.0f);
+            const float focus = n.params[param::noise::Focus];
+            const int count = static_cast<int>(8.0f + 40.0f * n.velocity);
+            for (int k = 0; k < count; ++k) {
+                Spark spark;
+                const float angle = 2.0f * kPi * random();
+                const float speed = (60.0f + 220.0f * random()) * (0.4f + n.velocity);
+                spark.velocity = {std::cos(angle) * speed, std::sin(angle) * speed};
+                spark.life = std::clamp(0.12f + decay * 6.0f, 0.12f, 0.9f) * (0.5f + 0.5f * random());
+                spark.hue = hue + 0.05f * (random() - 0.5f);
+                spark.streak = random() < focus;
+                spark.position = {-1.0f, -1.0f}; // placed at the strike when drawn
+                sparks_.push_back(spark);
+            }
+        }
+    }
+    strikes_.erase(std::remove_if(strikes_.begin(), strikes_.end(),
+                                  [&](const Strike& s) { return seconds - s.at > kStrikeSeconds; }),
+                   strikes_.end());
+    for (Strike& s : strikes_) // the finger position arrives a little after the strike
+        if (seconds - s.at < kFollowSeconds)
+            if (const NodeView* n = view.node(s.striker))
+                s.params = n->params;
+
+    if (body == nullptr)
+        return;
+    // Which way each mode set off: the way it moves where the latest strike on the body landed.
+    for (auto s = strikes_.rbegin(); s != strikes_.rend(); ++s) {
+        const NodeView* n = view.node(s->striker);
+        if (n == nullptr || n->touches != body->id)
+            continue;
+        if (seconds - s->at < kFollowSeconds + 0.02) {
+            NodeView striker;
+            striker.type = NodeType::Striker;
+            striker.params = s->params;
+            std::array<float, synth::kMaxModes> shapes{};
+            synth::modeShapesAt(body->type, placeOf(view, settingValue(striker, param::striker::Position)), shapes.data());
+            for (std::size_t k = 0; k < shapes.size(); ++k)
+                direction_[k] = shapes[k] < 0.0f ? -1.0f : 1.0f;
+        }
+        break;
+    }
+    // Slow motion.
+    const float f0 = kSlowMotionHz * std::sqrt(std::max(body->pitch, 1.0f) / 100.0f);
+    for (int k = 0; k < body->modes; ++k) {
+        float& p = phase_[static_cast<std::size_t>(k)];
+        p += 2.0f * kPi * f0 * body->ratio[static_cast<std::size_t>(k)] * dt;
+        p -= 2.0f * kPi * std::floor(p / (2.0f * kPi));
+    }
+    float energy = 0.0f;
+    for (int k = 0; k < body->modes; ++k)
+        energy += body->amplitude[static_cast<std::size_t>(k)] * body->amplitude[static_cast<std::size_t>(k)];
+    peakEnergy_ = std::max(peakEnergy_, energy);
+    const NodeView* node = view.node(body->id);
+    const float tension = node != nullptr ? settingValue(*node, param::body::Tension) : 0.0f;
+    const float glow = tension > 0.01f ? std::clamp(body->bend / tension, 0.0f, 1.0f) : 0.0f;
+    tensionGlow_ = std::max(glow, tensionGlow_ - dt * 3.0f);
+}
+
+float InstrumentVisual::referenceSpeed(const InstrumentView& view, const BodyView& body) const {
+    // What a full strike sets the surface moving at: about (striker mass / body mass) x 2 x speed.
+    const NodeView* node = view.node(body.id);
+    const float bodyGrams = node != nullptr ? settingValue(*node, param::body::Weight) : 100.0f;
+    for (int i = 0; i < view.nodeCount; ++i) {
+        const NodeView& n = view.nodes[static_cast<std::size_t>(i)];
+        if (n.type == NodeType::Striker && n.touches == body.id)
+            return 2.0f * settingValue(n, param::striker::Weight) / bodyGrams * settingValue(n, param::striker::Speed);
+    }
+    return 0.05f;
+}
+
+// A position on the strip -> -1..1 across the body, as the synthesizer does it (the centre can be anywhere).
+float InstrumentVisual::placeOf(const InstrumentView& view, float position) const {
+    if (view.bodyCount > 0)
+        if (const NodeView* body = view.node(view.bodies[0].id)) {
+            const float centre = settingValue(*body, param::body::Centre);
+            return std::clamp((position - centre) / std::max(centre, 1.0f - centre), -1.0f, 1.0f);
+        }
+    return 2.0f * position - 1.0f;
+}
+
+Vec2 InstrumentVisual::stripPoint(const InstrumentView& view, const Layout& layout, float position) const {
+    return layout.centre + layout.axis * (placeOf(view, position) * layout.stripScale);
+}
+
+void InstrumentVisual::drawSynth(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds,
+                                 float dt) {
+    const BodyView* body = view.bodyCount > 0 ? &view.bodies[0] : nullptr;
+    const NodeView* bodyNode = body != nullptr ? view.node(body->id) : nullptr;
+    const NodeView* stop = nullptr; // on the body
+    for (int i = 0; i < view.nodeCount && body != nullptr; ++i)
+        if (const NodeView& n = view.nodes[static_cast<std::size_t>(i)]; n.type == NodeType::Stop && n.touches == body->id)
+            stop = &n;
+    const NodeView* sideNode = firstOfType(view, NodeType::Side);
+    const float shift = sideNode != nullptr ? 14.0f * sideNode->control[0] : 0.0f;
+
+    Layout layout;
+    if (body != nullptr && body->type == NodeType::Bar) {
+        const float hz = bodyNode != nullptr ? settingValue(*bodyNode, param::body::Pitch) * std::exp2(view.semitones / 12.0f) : 440.0f;
+        const float grams = bodyNode != nullptr ? settingValue(*bodyNode, param::body::Weight) : 100.0f;
+        layout.bar = true;
+        layout.centre = {285.0f + shift, 165.0f};
+        layout.halfLength = 235.0f - 95.0f * logPosition(hz, 100.0f, 2000.0f);
+        layout.halfWidth = 24.0f + 22.0f * logPosition(grams, 20.0f, 500.0f);
+        layout.axis = {1.0f, 0.0f};
+        layout.stripScale = layout.halfLength;
+    } else if (body != nullptr && body->type == NodeType::Cymbal) {
+        const float hz = bodyNode != nullptr ? settingValue(*bodyNode, param::body::Pitch) : 400.0f;
+        layout.cymbal = true;
+        layout.centre = {285.0f + shift, 245.0f};
+        layout.radius = 168.0f - 40.0f * logPosition(hz, 200.0f, 2000.0f);
+        layout.axis = {0.0f, -1.0f};
+        layout.stripScale = layout.radius * synth::stripRadius(NodeType::Cymbal);
+    } else {
+        const float hz = bodyNode != nullptr ? settingValue(*bodyNode, param::body::Pitch) : 150.0f;
+        layout.centre = {285.0f + shift, 245.0f};
+        layout.radius = 172.0f - 40.0f * logPosition(hz, 60.0f, 600.0f);
+        layout.axis = {0.0f, -1.0f};
+        layout.stripScale = layout.radius * synth::kStripRadius;
+    }
+
+    if (body != nullptr) {
+        int tubes = 0;
+        for (int i = 0; i < view.nodeCount; ++i)
+            if (view.nodes[static_cast<std::size_t>(i)].type == NodeType::Tube)
+                drawTube(canvas, view, view.nodes[static_cast<std::size_t>(i)], layout, tubes++);
+        if (stop != nullptr && layout.cymbal)
+            drawUnderCymbal(canvas, *stop, layout);
+        if (layout.bar)
+            drawBar(canvas, view, *body, layout);
+        else
+            drawHead(canvas, view, *body, layout);
+        if (layout.cymbal)
+            drawCymbalMarks(canvas, layout);
+        for (int i = 0; i < view.nodeCount; ++i) {
+            const NodeView& n = view.nodes[static_cast<std::size_t>(i)];
+            if (n.type == NodeType::Rattle && layout.cymbal)
+                drawShimmer(canvas, view, n, layout);
+            else if (n.type == NodeType::Rattle)
+                drawRattle(canvas, n, layout);
+        }
+        drawRim(canvas, view, *body, layout);
+        if (stop != nullptr)
+            drawStopContact(canvas, view, *stop, layout);
+        drawDecay(canvas, *body, layout);
+        for (int i = 0; i < view.nodeCount; ++i) {
+            const NodeView& n = view.nodes[static_cast<std::size_t>(i)];
+            if ((n.type == NodeType::MutingHand || n.type == NodeType::ForceInput) && n.touches == body->id)
+                drawHand(canvas, view, n, layout);
+        }
+    } else {
+        layout.centre = {285.0f, 240.0f};
+        layout.stripScale = 160.0f;
+    }
+    drawPressure(canvas, view, layout);
+    drawStrikes(canvas, view, layout, seconds);
+    drawNoise(canvas, view, dt);
+    drawCards(canvas, view, seconds);
+    if (stop != nullptr && layout.cymbal)
+        drawHiHatSide(canvas, view, *body, *stop, touch, 30.0f, cardsTop(view) - 14.0f);
+}
+
+void InstrumentVisual::drawHead(Canvas& canvas, const InstrumentView& view, const BodyView& body, const Layout& layout) {
+    if (!headReady_ || headType_ != body.type)
+        buildHeadTables(body.type);
+    std::array<float, synth::kMaxModes> weight{};
+    const float reference = std::max(referenceSpeed(view, body), 1e-6f);
+    for (int k = 0; k < body.modes; ++k) {
+        const auto i = static_cast<std::size_t>(k);
+        weight[i] = direction_[i] * body.amplitude[i] / reference * std::cos(phase_[i]);
+    }
+    // Per ring, add the modes up by their number of still lines, then go round the ring.
+    std::vector<float> sums(static_cast<std::size_t>((kRings + 1) * kMaxLines), 0.0f);
+    for (int ring = 0; ring <= kRings; ++ring)
+        for (int k = 0; k < body.modes; ++k) {
+            const auto i = static_cast<std::size_t>(k);
+            if (weight[i] != 0.0f)
+                sums[static_cast<std::size_t>(ring * kMaxLines + lines_[i])] +=
+                    weight[i] * radial_[static_cast<std::size_t>(ring * synth::kMaxModes + k)];
+        }
+    points_.clear();
+    colours_.clear();
+    points_.push_back(layout.centre);
+    colours_.push_back(fieldColour(sums[0]));
+    for (int ring = 1; ring <= kRings; ++ring) {
+        const float r = layout.radius * static_cast<float>(ring) / kRings;
+        const float* s = &sums[static_cast<std::size_t>(ring * kMaxLines)];
+        for (int spoke = 0; spoke < kSpokes; ++spoke) {
+            const float a = 2.0f * kPi * static_cast<float>(spoke) / kSpokes;
+            const float* c = &angular_[static_cast<std::size_t>(spoke * kMaxLines)];
+            float speed = 0.0f;
+            for (int m = 0; m < kMaxLines; ++m)
+                speed += s[m] * c[m];
+            points_.push_back(layout.centre + Vec2{std::sin(a), -std::cos(a)} * r);
+            colours_.push_back(fieldColour(speed));
+        }
+    }
+    canvas.mesh(points_, colours_, headTriangles_);
+}
+
+void InstrumentVisual::drawBar(Canvas& canvas, const InstrumentView& view, const BodyView& body, const Layout& layout) {
+    if (!barReady_)
+        buildBarTables();
+    const float reference = std::max(referenceSpeed(view, body), 1e-6f);
+    points_.clear();
+    colours_.clear();
+    std::vector<Vec2> top, bottom;
+    for (int i = 0; i <= kSlices; ++i) {
+        float speed = 0.0f;
+        for (int k = 0; k < body.modes; ++k) {
+            const auto m = static_cast<std::size_t>(k);
+            speed += direction_[m] * body.amplitude[m] / reference * std::cos(phase_[m]) *
+                     barShapes_[static_cast<std::size_t>(i * synth::kMaxModes + k)];
+        }
+        // Seen from above, and bent a little as if seen from the side too.
+        const float x = layout.centre.x + layout.halfLength * (2.0f * static_cast<float>(i) / kSlices - 1.0f);
+        const float bend = -std::clamp(speed / kFullBrightness, -1.0f, 1.0f) * 10.0f;
+        const float y = layout.centre.y + bend;
+        top.push_back({x, y - layout.halfWidth});
+        bottom.push_back({x, y + layout.halfWidth});
+        points_.push_back(top.back());
+        points_.push_back(bottom.back());
+        const Colour c = fieldColour(speed);
+        colours_.push_back(c);
+        colours_.push_back(c);
+    }
+    canvas.mesh(points_, colours_, barTriangles_);
+    barOutline_ = top;
+    barOutline_.insert(barOutline_.end(), bottom.rbegin(), bottom.rend());
+}
+
+void InstrumentVisual::drawRim(Canvas& canvas, const InstrumentView& view, const BodyView& body, const Layout& layout) {
+    const NodeView* node = view.node(body.id);
+    const float grams = node != nullptr ? settingValue(*node, param::body::Weight) : 100.0f;
+    const float width = 2.0f + 7.0f * logPosition(grams, 10.0f, 500.0f);
+    const float glow = tensionGlow_;
+    const Colour rim = hsv(pitchHue(body.pitch), 0.85f - 0.75f * glow, 0.65f + 0.35f * glow);
+    if (layout.bar)
+        canvas.polyline(barOutline_, rim, width, true);
+    else
+        canvas.circle(layout.centre, layout.radius + width / 2.0f, rim, width);
+
+    // The strip.
+    const Vec2 a = stripPoint(view, layout, 0.0f);
+    const Vec2 b = stripPoint(view, layout, 1.0f);
+    const Colour strip{1.0f, 1.0f, 1.0f, 0.3f};
+    canvas.line(a, b, strip, 1.5f);
+    canvas.disc(a, 3.0f, strip);
+    canvas.disc(b, 3.0f, strip);
+}
+
+void InstrumentVisual::drawDecay(Canvas& canvas, const BodyView& body, const Layout& layout) {
+    float energy = 0.0f;
+    for (int k = 0; k < body.modes; ++k)
+        energy += body.amplitude[static_cast<std::size_t>(k)] * body.amplitude[static_cast<std::size_t>(k)];
+    float left = 0.0f; // of the 60 dB
+    if (peakEnergy_ > 0.0f && energy > 0.0f)
+        left = std::clamp(1.0f + 10.0f * std::log10(energy / peakEnergy_) / 60.0f, 0.0f, 1.0f);
+    const Colour colour = hsv(0.33f * left, 0.9f, 1.0f);
+    const Colour track{1.0f, 1.0f, 1.0f, 0.1f};
+    if (layout.bar) {
+        const float y = layout.centre.y - layout.halfWidth - 32.0f;
+        const float x0 = layout.centre.x - layout.halfLength;
+        canvas.line({x0, y}, {x0 + 2.0f * layout.halfLength, y}, track, 4.0f);
+        if (left > 0.0f)
+            canvas.line({x0, y}, {x0 + 2.0f * layout.halfLength * left, y}, colour, 4.0f);
+        return;
+    }
+    const float r = layout.radius * 1.33f;
+    canvas.circle(layout.centre, r, track, 4.0f);
+    if (left <= 0.0f)
+        return;
+    std::vector<Vec2> arc;
+    const int steps = std::max(2, static_cast<int>(120.0f * left));
+    for (int i = 0; i <= steps; ++i) {
+        const float a = 2.0f * kPi * left * static_cast<float>(i) / static_cast<float>(steps);
+        arc.push_back(layout.centre + Vec2{std::sin(a), -std::cos(a)} * r);
+    }
+    canvas.polyline(arc, colour, 4.0f, false);
+}
+
+void InstrumentVisual::drawTube(Canvas& canvas, const InstrumentView& view, const NodeView& tube, const Layout& layout,
+                                int index) {
+    const float hz = settingValue(tube, param::tube::Pitch) *
+                     std::exp2(view.semitones * settingValue(tube, param::tube::FollowPitch) / 12.0f);
+    const float hue = pitchHue(hz);
+    const float shape = settingValue(tube, param::tube::Shape);
+    const float overtones = settingValue(tube, param::tube::Overtones);
+    const float glow = brightness(tube.level, 2.0f);
+    const Colour wall = hsv(hue, 0.6f, 0.55f);
+    const float t = static_cast<float>(lastSeconds_);
+    const float wobbleHz = kSlowMotionHz * std::sqrt(hz / 100.0f);
+
+    if (!layout.bar) { // a ring around the head: the shell or bowl seen from above
+        const float inner = layout.radius * (1.05f + 0.13f * static_cast<float>(index));
+        const float outer = inner + layout.radius * 0.12f;
+        if (shape < 0.99f) // closed: a floor
+            annulus(canvas, layout.centre, inner, outer, hsv(hue, 0.5f, 0.2f, 1.0f - shape));
+        if (glow > 0.0f)
+            annulus(canvas, layout.centre, inner, outer, hsv(hue, 0.9f, 0.3f + 0.6f * glow, 0.6f * glow));
+        float level = 1.0f;
+        for (int k = 0; k < 4; ++k) { // its resonances
+            const float r = inner + (outer - inner) * (static_cast<float>(k) + 0.5f) / 4.0f +
+                            1.5f * glow * std::sin(2.0f * kPi * wobbleHz * static_cast<float>(k + 1) * t);
+            canvas.circle(layout.centre, r, hsv(hue, 0.4f, 1.0f, 0.15f + 0.85f * glow * level), 1.0f);
+            level *= overtones;
+        }
+        canvas.circle(layout.centre, outer, wall, 2.0f);
+        canvas.circle(layout.centre, inner, withAlpha(wall, 0.6f), 1.0f);
+        return;
+    }
+    // A pipe under the bar, seen from the side: lower pitch, longer pipe.
+    const float x = layout.centre.x - 34.0f + 80.0f * static_cast<float>(index);
+    const float w = 68.0f;
+    const float top = layout.centre.y + layout.halfWidth + 26.0f;
+    const float length = std::min(kHeight - 14.0f - top, 70.0f + 170.0f * (1.0f - logPosition(hz, 100.0f, 2000.0f)));
+    rectangle(canvas, x, top, w, length, hsv(hue, 0.9f, 0.3f + 0.6f * glow, 0.6f * glow), {}, 0.0f);
+    float level = 1.0f;
+    for (int k = 0; k < 4; ++k) {
+        std::vector<Vec2> wave;
+        const float swing = 14.0f * glow * level * std::sin(2.0f * kPi * wobbleHz * static_cast<float>(k + 1) * t);
+        for (int i = 0; i <= 24; ++i) {
+            const float u = static_cast<float>(i) / 24.0f;
+            wave.push_back({x + w / 2.0f + swing * std::cos(kPi * static_cast<float>(k + 1) * u), top + u * length});
+        }
+        canvas.polyline(wave, hsv(hue, 0.4f, 1.0f, 0.12f + 0.8f * glow * level), 1.0f, false);
+        level *= overtones;
+    }
+    canvas.line({x, top}, {x, top + length}, wall, 2.0f);
+    canvas.line({x + w, top}, {x + w, top + length}, wall, 2.0f);
+    if (shape < 0.99f)
+        canvas.line({x, top + length}, {x + w, top + length}, withAlpha(wall, 1.0f - shape), 3.0f);
+}
+
+void InstrumentVisual::drawRattle(Canvas& canvas, const NodeView& rattle, const Layout& layout) {
+    const float hue = pitchHue(settingValue(rattle, param::rattle::Tone), 200.0f, 16000.0f);
+    const float gap = settingValue(rattle, param::rattle::Gap);
+    const float buzz = brightness(rattle.level, 0.2f);
+    const float drop = 2.0f + 60.0f * gap;
+    constexpr int kWires = 9;
+    constexpr int kSteps = 28;
+    for (int pass = 0; pass < 2; ++pass) { // shadow, then wires
+        for (int w = 0; w < kWires; ++w) {
+            const float u = (static_cast<float>(w) / (kWires - 1) - 0.5f);
+            Vec2 a, b;
+            if (layout.bar) {
+                const float y = layout.centre.y + u * 1.2f * layout.halfWidth;
+                a = {layout.centre.x - 0.9f * layout.halfLength, y};
+                b = {layout.centre.x + 0.9f * layout.halfLength, y};
+            } else {
+                const float d = u * 0.6f * layout.radius;
+                const float half = std::sqrt(layout.radius * layout.radius - d * d) * 0.9f;
+                a = {layout.centre.x - half, layout.centre.y + d};
+                b = {layout.centre.x + half, layout.centre.y + d};
+            }
+            std::vector<Vec2> wire;
+            for (int i = 0; i <= kSteps; ++i) {
+                const float f = static_cast<float>(i) / kSteps;
+                const float jitter = pass == 1 ? 3.0f * buzz * (random() - 0.5f) * 2.0f : 0.0f;
+                wire.push_back(a + (b - a) * f + Vec2{0.0f, jitter});
+            }
+            if (pass == 0) {
+                for (Vec2& p : wire)
+                    p = p + Vec2{drop * 0.5f, drop};
+                canvas.polyline(wire, {0.0f, 0.0f, 0.0f, 0.45f}, 1.5f, false);
+            } else {
+                canvas.polyline(wire, hsv(hue, 0.55f, 0.5f + 0.5f * buzz, 0.22f + 0.7f * buzz), 1.2f, false);
+            }
+        }
+    }
+}
+
+// --- Cymbal and hi-hat ---------------------------------------------------------------------------
+
+namespace {
+constexpr float kBronzeHue = 0.11f;
+constexpr float kOpenMm = 0.25f; // a gap below this is half open: the cymbals beat against each other
+
+const char* hiHatState(float gapMm) { return gapMm <= 0.0f ? "CLOSED" : gapMm < kOpenMm ? "HALF OPEN" : "OPEN"; }
+
+// How far apart the cymbals are drawn: small gaps are what matter, so they are enlarged.
+float gapShown(const NodeView& stop) {
+    const float widest = std::max(0.1f, settingValue(stop, param::stop::Gap));
+    return std::sqrt(std::clamp(stop.control[0] / widest, 0.0f, 1.0f));
+}
+
+// How hard the cymbals clash: 0..1.
+float clashShown(const NodeView& stop) { return brightness(stop.level, 30.0f); }
+} // namespace
+
+// The bottom cymbal, seen beside the top one as far out as they are apart.
+void InstrumentVisual::drawUnderCymbal(Canvas& canvas, const NodeView& stop, const Layout& layout) {
+    const float apart = gapShown(stop);
+    const Vec2 offset = Vec2{0.55f, 0.85f} * (2.0f + 30.0f * apart);
+    const Vec2 c = layout.centre + offset;
+    canvas.disc(c, layout.radius, hsv(kBronzeHue, 0.55f, 0.16f + 0.5f * clashShown(stop)));
+    canvas.circle(c, layout.radius, hsv(kBronzeHue, 0.5f, 0.45f, 0.8f), 1.5f);
+}
+
+// The bell and the lathe grooves.
+void InstrumentVisual::drawCymbalMarks(Canvas& canvas, const Layout& layout) {
+    for (int i = 1; i <= 6; ++i)
+        canvas.circle(layout.centre, layout.radius * (0.2f + 0.13f * static_cast<float>(i)), hsv(kBronzeHue, 0.4f, 1.0f, 0.06f), 1.0f);
+    canvas.circle(layout.centre, layout.radius * 0.17f, hsv(kBronzeHue, 0.5f, 0.85f, 0.55f), 2.0f);
+    canvas.disc(layout.centre, 5.0f, hsv(kBronzeHue, 0.3f, 0.7f)); // the rod
+}
+
+// A Rattle on a cymbal: the wash glints across it; the sizzle of a clash sparkles round the rim.
+void InstrumentVisual::drawShimmer(Canvas& canvas, const InstrumentView& view, const NodeView& rattle, const Layout& layout) {
+    const NodeView* source = view.node(rattle.hears);
+    const bool clash = source != nullptr && source->type == NodeType::Stop;
+    const float level = clash ? clashShown(*source) : brightness(rattle.level, 0.2f);
+    const float hue = pitchHue(settingValue(rattle, param::rattle::Tone), 200.0f, 16000.0f);
+    const int count = static_cast<int>(70.0f * level);
+    for (int i = 0; i < count; ++i) {
+        const float a = 2.0f * kPi * random();
+        const float r = layout.radius * (clash ? 0.93f + 0.1f * random() : 0.2f + 0.78f * std::sqrt(random()));
+        const Vec2 p = layout.centre + Vec2{std::sin(a), -std::cos(a)} * r;
+        const float size = 2.0f + 4.0f * level * random();
+        const Colour c = hsv(clash ? kBronzeHue : hue, clash ? 0.35f : 0.3f, 1.0f, 0.35f + 0.6f * level);
+        canvas.line(p - Vec2{size, 0.0f}, p + Vec2{size, 0.0f}, c, 1.2f);
+        canvas.line(p - Vec2{0.0f, size}, p + Vec2{0.0f, size}, c, 1.2f);
+    }
+}
+
+// Where the bottom cymbal touches, and the rim held lavender while they are pressed together.
+void InstrumentVisual::drawStopContact(Canvas& canvas, const InstrumentView& view, const NodeView& stop, const Layout& layout) {
+    const float pressed = std::clamp(stop.control[1], 0.0f, 1.0f);
+    const bool touching = stop.control[0] <= 0.0f;
+    if (layout.cymbal && touching) {
+        const Colour held = hsv(0.75f, 0.35f, 1.0f, 0.35f + 0.45f * pressed);
+        canvas.circle(layout.centre, layout.radius - 3.0f, held, 4.0f + 6.0f * pressed);
+    }
+    const Vec2 at = stripPoint(view, layout, settingValue(stop, param::stop::Position));
+    const float clash = clashShown(stop);
+    canvas.disc(at, 5.0f + 5.0f * clash, hsv(kBronzeHue, 0.5f - 0.4f * clash, 0.6f + 0.4f * clash, 0.9f));
+    canvas.circle(at, 9.0f + 6.0f * clash, hsv(touching ? 0.75f : kBronzeHue, 0.4f, 1.0f, 0.5f), 1.5f);
+}
+
+// The hi-hat from the side, between y `top` and `bottom` on the right of the screen.
+void InstrumentVisual::drawHiHatSide(Canvas& canvas, const InstrumentView& view, const BodyView& body, const NodeView& stop,
+                                     const TouchPadState* touch, float top, float bottom) {
+    if (bottom - top < 120.0f)
+        return;
+    if (!sideReady_) {
+        sideShapes_.assign(static_cast<std::size_t>((kSlices + 1) * synth::kMaxModes), 0.0f);
+        for (int i = 0; i <= kSlices; ++i)
+            synth::modeShapesAt(NodeType::Cymbal, 2.0f * static_cast<float>(i) / kSlices - 1.0f,
+                                &sideShapes_[static_cast<std::size_t>(i * synth::kMaxModes)]);
+        sideReady_ = true;
+    }
+    const float x0 = kCardX, w = kCardW, cx = x0 + w / 2.0f;
+    const float h = bottom - top;
+    const float half = w * 0.42f;                  // half a cymbal
+    const float yBottom = top + 34.0f + 0.36f * h; // the bottom cymbal's edge
+    const float most = 0.22f * h;                  // widest gap shown
+    const float apart = gapShown(stop);
+    const float yTop = yBottom - 3.0f - most * apart;
+    const float pressed = std::clamp(stop.control[1], 0.0f, 1.0f);
+    const float clash = clashShown(stop);
+    rectangle(canvas, x0, top, w, h, {0.05f, 0.05f, 0.06f, 1.0f}, {1.0f, 1.0f, 1.0f, 0.25f}, 1.5f);
+    canvas.text({cx, top + 16.0f}, 15.0f, {0.8f, 0.8f, 0.8f, 1.0f}, hiHatState(stop.control[0]));
+
+    // Stand and rod.
+    const float yFoot = bottom - 16.0f;
+    const Colour steel{0.55f, 0.57f, 0.62f, 1.0f};
+    canvas.line({cx, yBottom + 20.0f}, {cx - 45.0f, yFoot}, withAlpha(steel, 0.5f), 2.0f);
+    canvas.line({cx, yBottom + 20.0f}, {cx + 45.0f, yFoot}, withAlpha(steel, 0.5f), 2.0f);
+    canvas.line({cx, yTop - 26.0f}, {cx, yFoot - 6.0f}, steel, 2.5f);
+
+    // The cymbals: a shallow dome, edges towards each other. The top one bends as it vibrates,
+    // coloured as on the left.
+    auto dome = [&](float u) { // 0 at the edge .. 1 at the middle
+        const float bell = u > 0.82f ? 9.0f : 0.0f;
+        return 7.0f * u + bell * std::min(1.0f, (u - 0.82f) * 12.0f);
+    };
+    const float reference = std::max(referenceSpeed(view, body), 1e-6f);
+    Vec2 previous{};
+    Colour previousColour{};
+    for (int i = 0; i <= kSlices; ++i) {
+        const float place = 2.0f * static_cast<float>(i) / kSlices - 1.0f;
+        float speed = 0.0f;
+        for (int k = 0; k < body.modes; ++k) {
+            const auto m = static_cast<std::size_t>(k);
+            speed += direction_[m] * body.amplitude[m] / reference * std::cos(phase_[m]) *
+                     sideShapes_[static_cast<std::size_t>(i * synth::kMaxModes + k)];
+        }
+        const float u = 1.0f - std::abs(place);
+        const float bend = std::clamp(speed / kFullBrightness, -1.0f, 1.0f) * 7.0f + 3.0f * pressed * (1.0f - u);
+        const Vec2 p{cx + place * half, yTop - dome(u) + bend};
+        Colour c = fieldColour(speed);
+        c = {std::max(c.r, 0.45f), std::max(c.g, 0.33f), std::max(c.b, 0.12f), 1.0f}; // bronze where it is still
+        if (i > 0)
+            canvas.line(previous, p, previousColour, 4.0f);
+        previous = p;
+        previousColour = c;
+    }
+    const Colour bronze = hsv(kBronzeHue, 0.6f, 0.5f + 0.5f * clash);
+    for (int i = 0; i < 24; ++i) {
+        const float a = static_cast<float>(i) / 24.0f, b = static_cast<float>(i + 1) / 24.0f;
+        auto at = [&](float t) { // across the bottom cymbal, -1..1
+            const float place = 2.0f * t - 1.0f;
+            return Vec2{cx + place * half, yBottom + dome(1.0f - std::abs(place))};
+        };
+        canvas.line(at(a), at(b), bronze, 4.0f);
+    }
+    // Where the edges meet: held lavender when pressed, sparks when they clash.
+    for (const float side : {-1.0f, 1.0f}) {
+        const Vec2 edge{cx + side * half, (yTop + yBottom) / 2.0f};
+        if (stop.control[0] <= 0.0f)
+            canvas.disc(edge, 4.0f + 4.0f * pressed, hsv(0.75f, 0.35f, 1.0f, 0.5f + 0.4f * pressed));
+        for (int s = 0; s < static_cast<int>(10.0f * clash); ++s) {
+            const float a = 2.0f * kPi * random();
+            const float r = 4.0f + 14.0f * clash * random();
+            canvas.line(edge, edge + Vec2{std::cos(a), std::sin(a)} * r, hsv(kBronzeHue, 0.3f, 1.0f, 0.9f), 1.2f);
+        }
+    }
+
+    // The pedal: down as far as the finger is down the pedal part of the strip.
+    const NodeView* pedalNode = firstOfType(view, NodeType::Pedal);
+    const float down = pedalNode != nullptr ? std::clamp(pedalNode->control[0], 0.0f, 1.0f) : 0.0f;
+    const Vec2 heel{cx - 62.0f, yFoot}, toe{cx + 58.0f, yFoot - 30.0f * (1.0f - down)};
+    canvas.line(heel, toe, {0.75f, 0.75f, 0.8f, 1.0f}, 6.0f);
+    canvas.line({cx, yFoot - 6.0f}, toe, withAlpha(steel, 0.6f), 1.5f); // the chain
+    canvas.disc(heel, 4.0f, steel);
+
+    // The pedal part of the strip: a gauge with the point where the cymbals meet.
+    const float zone = pedalNode != nullptr ? settingValue(*pedalNode, param::pedal::Zone) : 1.0f / 3.0f;
+    const float gx = x0 + 14.0f, gTop = yBottom + 10.0f, gBottom = yFoot;
+    canvas.line({gx, gTop}, {gx, gBottom}, {1.0f, 1.0f, 1.0f, 0.25f}, 6.0f);
+    const float meet = gTop + (gBottom - gTop) * 0.4f; // as the hi-hat links it: Down 0.4 is Open 0.6, just touching
+    canvas.line({gx - 6.0f, meet}, {gx + 6.0f, meet}, hsv(0.75f, 0.35f, 1.0f, 0.8f), 1.5f);
+    bool fingerShown = false;
+    if (touch != nullptr)
+        for (const auto& finger : touch->touches)
+            if (finger.down && finger.position < zone) {
+                const float y = gTop + (gBottom - gTop) * (1.0f - finger.position / zone);
+                canvas.disc({gx, y}, 6.0f, hsv(0.12f, 0.55f, 1.0f, 0.95f));
+                canvas.disc(toe + Vec2{-6.0f, -8.0f}, 7.0f, hsv(0.12f, 0.55f, 1.0f, 0.9f));
+                fingerShown = true;
+            }
+    if (!fingerShown && down > 0.0f) // played by the sequencer
+        canvas.disc({gx, gTop + (gBottom - gTop) * down}, 5.0f, hsv(0.12f, 0.3f, 0.8f, 0.8f));
+}
+
+float InstrumentVisual::cardsTop(const InstrumentView& view) const {
+    int cards = 0;
+    for (int i = 0; i < view.nodeCount; ++i) {
+        const NodeType type = view.nodes[static_cast<std::size_t>(i)].type;
+        if (type == NodeType::Filter || type == NodeType::Drive || type == NodeType::Output || type == NodeType::Lfo ||
+            type == NodeType::Envelope || type == NodeType::Random)
+            ++cards;
+    }
+    if (cards == 0)
+        return kHeight;
+    const float gap = 10.0f;
+    const float h = std::min(86.0f, (kHeight - 50.0f) / static_cast<float>(cards) - gap);
+    return kHeight - 16.0f - (h + gap) * static_cast<float>(cards) + gap;
+}
+
+void InstrumentVisual::drawHand(Canvas& canvas, const InstrumentView& view, const NodeView& hand, const Layout& layout) {
+    const bool force = hand.type == NodeType::ForceInput;
+    const float position = settingValue(hand, force ? int{param::force::Position} : int{param::hand::Position});
+    const float width = settingValue(hand, force ? int{param::force::Width} : int{param::hand::Width});
+    const float amount = force ? (hand.touching ? 1.0f : 0.3f) : settingValue(hand, param::hand::Amount);
+    if (amount <= 0.01f)
+        return;
+    const Vec2 at = stripPoint(view, layout, position);
+    const float along = std::max(8.0f, width * layout.stripScale * 1.4f);
+    const float across = along * 1.3f + 10.0f;
+    const Colour colour = force ? hsv(0.45f, 0.6f, 1.0f) : hsv(0.75f, 0.25f, 0.9f);
+    for (int layer = 0; layer < 4; ++layer) { // soft edges
+        const float k = 1.0f - 0.2f * static_cast<float>(layer);
+        fan(canvas, at, superellipse(at, layout.axis, along * k, across * k, 2.0f), withAlpha(colour, amount * 0.2f));
+    }
+}
+
+void InstrumentVisual::drawPressure(Canvas& canvas, const InstrumentView& view, const Layout& layout) {
+    (void)layout;
+    const NodeView* pressure = firstOfType(view, NodeType::Pressure);
+    if (pressure == nullptr || !haveStrike_ || pressure->control[0] <= 0.01f)
+        return;
+    const float p = pressure->control[0];
+    for (int ring = 0; ring < 4; ++ring) {
+        const float r = 10.0f + 45.0f * p * (1.0f - 0.2f * static_cast<float>(ring));
+        canvas.disc(lastStrike_, r, hsv(0.87f, 0.75f, 1.0f, 0.1f + 0.1f * p));
+    }
+    canvas.circle(lastStrike_, 10.0f + 45.0f * p, hsv(0.87f, 0.6f, 1.0f, 0.8f), 2.0f);
+}
+
+void InstrumentVisual::drawStrikes(Canvas& canvas, const InstrumentView& view, const Layout& layout, double seconds) {
+    for (const Strike& s : strikes_) {
+        const float t = static_cast<float>(seconds - s.at);
+        NodeView n;
+        n.type = NodeType::Striker;
+        n.params = s.params;
+        const float hardness = settingValue(n, param::striker::Hardness);
+        const float grams = settingValue(n, param::striker::Weight);
+        const float position = settingValue(n, param::striker::Position);
+        const float width = settingValue(n, param::striker::Width);
+        const float damping = settingValue(n, param::striker::Damping);
+        const float speed = settingValue(n, param::striker::Speed) * std::pow(s.velocity, 1.4f);
+
+        // As the synthesizer does it: harder and narrower towards the rim.
+        const Vec2 point = stripPoint(view, layout, position);
+        const float place = placeOf(view, position);
+        const float edge = settingValue(n, param::striker::Edge) * (std::min(1.0f, std::abs(place)) - 0.5f);
+        const float hard = std::clamp(hardness + edge, 0.0f, 1.0f);
+        const float footprint = std::max(0.0f, width * (1.0f - 2.0f * edge));
+
+        if (&s == &strikes_.back()) {
+            lastStrike_ = point;
+            haveStrike_ = true;
+        }
+        const float fade = t < 0.3f ? 1.0f : std::max(0.0f, 1.0f - (t - 0.3f) / 0.4f);
+        const float hue = 0.07f + 0.5f * hard;
+        const Colour colour = hsv(hue, 0.9f - 0.6f * hard, 1.0f, 0.92f * fade);
+        const float exponent = 2.2f - 1.5f * hard;
+        const float heavy = logPosition(grams, 1.0f, 60.0f);
+        const float across = 9.0f + 20.0f * heavy;
+        const float along = std::clamp(footprint * layout.stripScale, 5.0f, 60.0f);
+        const float tilt = 1.1f * edge * (place < 0.0f ? -1.0f : 1.0f);
+        const Vec2 axis = rotate(layout.axis, tilt);
+
+        // Impact flash, brighter and wider for a faster strike.
+        if (t < 0.25f) {
+            const float k = t / 0.25f;
+            canvas.circle(point, 10.0f + (30.0f + 90.0f * s.velocity) * k, hsv(hue, 0.25f, 1.0f, (1.0f - k) * s.velocity), 3.0f);
+        }
+        // It bounces off when it soaks up little energy, and sinks in, blurred, when it soaks up a lot.
+        const float bounce = t < 0.3f ? (1.0f - damping) * 45.0f * std::min(1.0f, s.velocity + 0.2f) *
+                                            std::sin(kPi * t / 0.3f) * std::exp(-t * 4.0f)
+                                      : 0.0f;
+        const Vec2 lifted = point + Vec2{-0.3f * bounce, -bounce};
+        const float grow = 1.0f + bounce / 120.0f;
+        // Motion trail: longer for a faster strike.
+        if (t < 0.15f) {
+            const float k = 1.0f - t / 0.15f;
+            const Vec2 back = Vec2{-0.42f, -1.0f} * (1.0f / std::sqrt(1.0f + 0.42f * 0.42f));
+            const float length = 20.0f + 28.0f * speed;
+            const Vec2 side = perpendicular(back) * (across * 0.7f);
+            const Vec2 tail[] = {lifted + side, lifted - side, lifted + back * length};
+            canvas.fill(tail, withAlpha(colour, 0.45f * k));
+        }
+        // Shadow where it touches.
+        fan(canvas, point, superellipse(point, axis, along * (1.0f + bounce / 60.0f), across * (1.0f + bounce / 60.0f), 2.0f),
+            {0.0f, 0.0f, 0.0f, 0.45f * fade});
+        // Blur for damping.
+        const int layers = static_cast<int>(std::lround(damping * 4.0f));
+        for (int l = 1; l <= layers; ++l) {
+            const float k = 1.0f + 0.16f * static_cast<float>(l);
+            canvas.polyline(superellipse(lifted, axis, along * grow * k, across * grow * k, exponent), withAlpha(colour, 0.3f * fade / static_cast<float>(l)),
+                            2.5f, true);
+        }
+        const std::vector<Vec2> shape = superellipse(lifted, axis, along * grow, across * grow, exponent);
+        fan(canvas, lifted, shape, colour);
+        canvas.polyline(shape, hsv(hue, 0.9f, 0.35f, fade), 1.0f + 3.0f * heavy, true);
+    }
+}
+
+void InstrumentVisual::drawNoise(Canvas& canvas, const InstrumentView& view, float dt) {
+    (void)view;
+    for (Spark& s : sparks_) {
+        if (s.position.x < 0.0f)
+            s.position = lastStrike_;
+        s.position = s.position + s.velocity * dt;
+        s.velocity = s.velocity * std::pow(0.02f, dt);
+        s.life -= dt;
+        if (s.life <= 0.0f)
+            continue;
+        const float k = std::min(1.0f, s.life * 4.0f);
+        const Colour c = hsv(s.hue, 0.6f, 1.0f, k);
+        if (s.streak)
+            canvas.line(s.position, s.position - s.velocity * 0.04f, c, 1.5f);
+        else
+            canvas.disc(s.position, 1.2f + 1.8f * k, c);
+    }
+    sparks_.erase(std::remove_if(sparks_.begin(), sparks_.end(), [](const Spark& s) { return s.life <= 0.0f; }), sparks_.end());
+}
+
+void InstrumentVisual::drawCards(Canvas& canvas, const InstrumentView& view, double seconds) {
+    (void)seconds;
+    std::vector<const NodeView*> cards;
+    for (int i = 0; i < view.nodeCount; ++i) {
+        const NodeType type = view.nodes[static_cast<std::size_t>(i)].type;
+        if (type == NodeType::Filter || type == NodeType::Drive || type == NodeType::Output || type == NodeType::Lfo ||
+            type == NodeType::Envelope || type == NodeType::Random)
+            cards.push_back(&view.nodes[static_cast<std::size_t>(i)]);
+    }
+    if (cards.empty())
+        return;
+    const float gap = 10.0f;
+    const float h = std::min(86.0f, (kHeight - 50.0f) / static_cast<float>(cards.size()) - gap);
+    float y = kHeight - 16.0f - (h + gap) * static_cast<float>(cards.size()) + gap;
+    for (const NodeView* card : cards) {
+        const float glow = brightness(card->level, 0.5f);
+        const float x = kCardX;
+        const float graphX = x + 70.0f, graphW = kCardW - 82.0f;
+        const float graphY = y + 10.0f, graphH = h - 20.0f;
+        auto graph = [&](float u, float v) { return Vec2{graphX + u * graphW, graphY + (1.0f - v) * graphH}; };
+        rectangle(canvas, x, y, kCardW, h, {0.05f, 0.05f, 0.06f, 1.0f}, {1.0f, 1.0f, 1.0f, 0.25f + 0.6f * glow}, 1.5f);
+        const char* name = "";
+        std::vector<Vec2> curve;
+        Colour colour{1.0f, 1.0f, 1.0f, 1.0f};
+        switch (card->type) {
+        case NodeType::Filter: {
+            name = "FILTER";
+            const float cutoff = settingValue(*card, param::filter::Cutoff);
+            const float r = settingValue(*card, param::filter::Resonance);
+            const float q = 0.6f + 20.0f * r * r;
+            const float shape = 2.0f * settingValue(*card, param::filter::Shape);
+            const float low = std::max(0.0f, 1.0f - shape), high = std::max(0.0f, shape - 1.0f), band = 1.0f - low - high;
+            colour = hsv(pitchHue(cutoff, 20.0f, 20000.0f), 0.8f, 0.6f + 0.4f * glow);
+            for (int i = 0; i <= 48; ++i) {
+                const float u = static_cast<float>(i) / 48.0f;
+                const float w = 20.0f * std::pow(1000.0f, u) / cutoff;
+                const float re = 1.0f - w * w, im = w / q; // 1 / (1 - w^2 + j w / q)
+                const float d = re * re + im * im;
+                // low = 1/D, band = (j w/q)/D, high = -w^2/D
+                const float outRe = (low * re + band * (w / q) * im - high * w * w * re) / d;
+                const float outIm = (-low * im + band * (w / q) * re + high * w * w * im) / d;
+                const float db = 10.0f * std::log10(std::max(1e-6f, outRe * outRe + outIm * outIm));
+                curve.push_back(graph(u, std::clamp((db + 36.0f) / 60.0f, 0.0f, 1.0f)));
+            }
+            break;
+        }
+        case NodeType::Drive: {
+            name = "DRIVE";
+            const float db = settingValue(*card, param::drive::Amount);
+            const float g = std::pow(10.0f, db / 20.0f);
+            colour = hsv(0.14f - 0.14f * std::clamp(db / 40.0f, 0.0f, 1.0f), 0.85f, 0.6f + 0.4f * glow);
+            for (int i = 0; i <= 32; ++i) {
+                const float u = static_cast<float>(i) / 32.0f;
+                curve.push_back(graph(u, 0.5f + 0.5f * std::tanh(g * (2.0f * u - 1.0f)) / std::tanh(g)));
+            }
+            break;
+        }
+        case NodeType::Output: {
+            name = "OUT";
+            const float db = card->level > 0.0f ? 20.0f * std::log10(card->level) : -100.0f;
+            const float filled = std::clamp((db + 60.0f) / 60.0f, 0.0f, 1.0f);
+            constexpr int kSegments = 20;
+            for (int i = 0; i < kSegments; ++i) { // green -> yellow -> red
+                const float u = static_cast<float>(i) / kSegments;
+                const bool lit = u < filled;
+                const Colour c = hsv(0.33f * (1.0f - u), 0.9f, lit ? 1.0f : 0.18f);
+                rectangle(canvas, graphX + u * graphW, graphY + graphH * 0.35f, graphW / kSegments - 2.0f, graphH * 0.45f, c, {}, 0.0f);
+            }
+            const float pan = std::clamp(settingValue(*card, param::output::Pan), -1.0f, 1.0f);
+            const Vec2 mark{graphX + graphW * (0.5f + 0.5f * pan), graphY + graphH * 0.28f};
+            const Vec2 arrow[] = {mark, mark + Vec2{-6.0f, -9.0f}, mark + Vec2{6.0f, -9.0f}};
+            canvas.fill(arrow, {1.0f, 1.0f, 1.0f, 0.9f});
+            break;
+        }
+        case NodeType::Lfo:
+        case NodeType::Envelope:
+        case NodeType::Random: {
+            name = card->type == NodeType::Lfo ? "LFO" : card->type == NodeType::Envelope ? "ENV" : "RANDOM";
+            colour = hsv(card->type == NodeType::Lfo ? 0.5f : card->type == NodeType::Envelope ? 0.3f : 0.9f, 0.7f, 1.0f);
+            const float value = card->control[0];
+            for (int i = 0; i <= 32 && card->type != NodeType::Random; ++i) {
+                const float u = static_cast<float>(i) / 32.0f;
+                const float v = card->type == NodeType::Lfo ? 0.5f + 0.5f * std::sin(2.0f * kPi * u)
+                                                            : (u < 0.15f ? u / 0.15f : std::exp(-5.0f * (u - 0.15f)));
+                curve.push_back(graph(u, v));
+            }
+            const float v = card->type == NodeType::Envelope ? value : 0.5f + 0.5f * value;
+            canvas.line(graph(0.0f, v), graph(1.0f, v), withAlpha(colour, 0.35f), 1.0f);
+            canvas.disc(graph(0.5f, v), 5.0f, colour);
+            break;
+        }
+        default: break;
+        }
+        if (!curve.empty())
+            canvas.polyline(curve, colour, 2.0f, false);
+        canvas.text({x + 36.0f, y + h / 2.0f}, 15.0f, {0.75f, 0.75f, 0.75f, 1.0f}, name);
+        y += h + gap;
+    }
+}
+
+// --- Sample pads --------------------------------------------------------------------------------
+
+void InstrumentVisual::drawSample(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds) {
+    (void)view;
+    const float side = touch != nullptr ? touch->side : 0.0f;
+    const bool held = touch != nullptr && touch->held;
+    const float pressure = held ? touch->pressure : 0.0f;
+    const Vec2 centre{kWidth / 2.0f + side * 90.0f, kHeight / 2.0f + 6.0f};
+    const float halfW = 80.0f, halfH = 200.0f;
+    const float tilt = side * 0.08f;
+    auto at = [&](float u, float v) { // u, v: -1..1 across and up the box
+        return centre + rotate(Vec2{u * halfW, -v * halfH}, tilt);
+    };
+    const std::vector<Vec2> box{at(-1, 1), at(1, 1), at(1, -1), at(-1, -1)};
+
+    // Pressure: from deep blue through violet to red, brighter the harder.
+    const Colour body = held ? hsv(0.66f + 0.34f * pressure, 0.85f, 0.25f + 0.6f * pressure) : hsv(0.62f, 0.5f, 0.1f);
+    canvas.fill(box, body);
+    const auto flash = static_cast<float>(seconds - hitAt_);
+    if (flash < 0.3f)
+        canvas.fill(box, {1.0f, 1.0f, 1.0f, (1.0f - flash / 0.3f) * hitVelocity_ * 0.8f});
+    canvas.polyline(box, {1.0f, 1.0f, 1.0f, 0.9f}, 2.0f, true);
+
+    if (touch != nullptr)
+        for (const auto& finger : touch->touches) {
+            if (!finger.down)
+                continue;
+            const Vec2 p = at(0.0f, 2.0f * finger.position - 1.0f);
+            const float r = 10.0f + 30.0f * finger.size;
+            const Colour c = finger.resting ? hsv(0.75f, 0.3f, 0.9f, 0.8f) : hsv(0.12f, 0.55f, 1.0f, 0.95f);
+            canvas.disc(p, r, c);
+            canvas.circle(p, r, {1.0f, 1.0f, 1.0f, 0.9f}, 1.5f);
+        }
+    // Side motion: an arrow the way the pad is pushed.
+    if (std::abs(side) > 0.02f) {
+        const float dir = side > 0.0f ? 1.0f : -1.0f;
+        const Vec2 from{centre.x + dir * (halfW + 20.0f), centre.y};
+        const Vec2 to{from.x + side * 120.0f, centre.y};
+        const Colour c = hsv(0.5f, 0.7f, 1.0f);
+        canvas.line(from, to, c, 4.0f);
+        const Vec2 head[] = {to + Vec2{dir * 12.0f, 0.0f}, to + Vec2{0.0f, -9.0f}, to + Vec2{0.0f, 9.0f}};
+        canvas.fill(head, c);
+    }
+}
+
+} // namespace totem::app

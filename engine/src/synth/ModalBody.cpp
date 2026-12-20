@@ -23,12 +23,14 @@ ModalBody::ModalBody(const PatchNode& node, const ModeTable& table)
 void ModalBody::addToucher(Toucher* t) {
     t->body = this;
     contacts_.emplace_back().toucher = t;
+    pressed_ = pressed_ || t->type == NodeType::Stop || t->type == NodeType::ForceInput;
 }
 
 void ModalBody::silence() noexcept {
     re_.fill(0.0f);
     im_.fill(0.0f);
     bend_ = 0.0f;
+    steadyIn_ = steadyOut_ = {};
     for (Contact& c : contacts_) {
         c.followSamples = c.moveSamples = 0;
         c.shadowRe.fill(0.0f);
@@ -41,6 +43,8 @@ void ModalBody::adopt(const Node& node) noexcept {
     re_ = old.re_;
     im_ = old.im_;
     bend_ = old.bend_;
+    steadyIn_ = old.steadyIn_;
+    steadyOut_ = old.steadyOut_;
     for (Contact& c : contacts_)
         for (const Contact& o : old.contacts_)
             if (o.toucher->id == c.toucher->id && o.toucher->type == c.toucher->type) {
@@ -55,6 +59,18 @@ bool ModalBody::sounding() const noexcept {
     for (int k = 0; k < modes_; ++k)
         energy += re_[at(k)] * re_[at(k)] + im_[at(k)] * im_[at(k)];
     return energy > kSilentEnergy;
+}
+
+void ModalBody::fillView(BodyView& view) const noexcept {
+    view.id = id;
+    view.type = type;
+    view.modes = modes_;
+    view.pitch = setting(param::body::Pitch) * std::exp2((stale_ ? 0.0f : pitch_) / 12.0f);
+    view.bend = bend_;
+    for (int k = 0; k < modes_; ++k) {
+        view.amplitude[at(k)] = std::sqrt(re_[at(k)] * re_[at(k)] + im_[at(k)] * im_[at(k)]);
+        view.ratio[at(k)] = ratio_[at(k)];
+    }
 }
 
 // The centre can be anywhere on the strip.
@@ -165,8 +181,10 @@ void ModalBody::updateTuning(const Context& ctx) noexcept {
         const float q = h * h;
         const float s = h * (1.0f - q / 6.0f * (1.0f - q / 20.0f * (1.0f - q / 42.0f * (1.0f - q / 72.0f))));
         const float c = 1.0f - q / 2.0f * (1.0f - q / 12.0f * (1.0f - q / 30.0f * (1.0f - q / 56.0f * (1.0f - q / 90.0f))));
-        turnRe_[at(k)] = shrink * (1.0f - 2.0f * s * s);
-        turnIm_[at(k)] = shrink * 2.0f * s * c;
+        // Above what the sample rate can carry a mode can't be calculated: it takes no part.
+        const float keep = audible > 0.0f ? shrink : 0.0f;
+        turnRe_[at(k)] = keep * (1.0f - 2.0f * s * s);
+        turnIm_[at(k)] = keep * 2.0f * s * c;
     }
 }
 
@@ -185,13 +203,22 @@ void ModalBody::process(const Context& ctx) noexcept {
     stale_ = false;
 
     bool touched = false;
-    for (Contact& c : contacts_) {
+    for (std::size_t j = 0; j < contacts_.size(); ++j) {
+        Contact& c = contacts_[j];
+        c.active = false;
         if (!c.toucher->pushes())
             continue;
         updateContact(c, ctx);
         if (c.toucher->touching() || c.moveSamples > 0 || c.followSamples > 0) {
             touched = true;
             updateFeel(c);
+            c.active = c.toucher->touching();
+            for (std::size_t i = 0; i < j; ++i) {
+                c.cross[i] = 0.0f;
+                if (contacts_[i].active)
+                    for (int k = 0; k < modes_; ++k)
+                        c.cross[i] += c.feel[at(k)] * contacts_[i].gain[at(k)] * turnIm_[at(k)] * pushScale_;
+            }
         }
     }
 
@@ -200,6 +227,20 @@ void ModalBody::process(const Context& ctx) noexcept {
         runTouched(ctx, soundIn);
     else
         runFree(ctx);
+    if (pressed_)
+        blockSteady(ctx);
+}
+
+void ModalBody::blockSteady(const Context& ctx) noexcept {
+    const float hz = std::min(100.0f, 0.25f * setting(param::body::Pitch));
+    const float keep = 1.0f - 2.0f * kPi * hz / static_cast<float>(ctx.sampleRate);
+    for (std::size_t out = 0; out < 2; ++out)
+        for (int i = 0; i < ctx.frames; ++i) {
+            const float x = sound[out][at(i)];
+            steadyOut_[out] = x - steadyIn_[out] + keep * steadyOut_[out];
+            steadyIn_[out] = x;
+            sound[out][at(i)] = steadyOut_[out];
+        }
 }
 
 void ModalBody::runFree(const Context& ctx) noexcept {
@@ -264,8 +305,14 @@ void ModalBody::runTouched(const Context& ctx, bool soundIn) noexcept {
                 add(c.gain, c.step, 1.0f);
                 --c.moveSamples;
             }
+            c.force = 0.0f;
             if (c.toucher->touching()) {
-                const float force = c.toucher->push(i, dot(im_, c.feel), c.compliance);
+                float free = dot(im_, c.feel);
+                for (std::size_t j = 0; &contacts_[j] != &c; ++j) // where the earlier pushes will move it
+                    if (contacts_[j].active)
+                        free += contacts_[j].force * c.cross[j];
+                const float force = c.toucher->push(i, free, c.compliance);
+                c.force = force;
                 if (force != 0.0f) {
                     add(re_, c.gain, force * pushScale_);
                     if (following)

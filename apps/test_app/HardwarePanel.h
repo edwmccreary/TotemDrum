@@ -1,6 +1,7 @@
 #pragma once
 
 #include "totem/app/DrumMachine.h"
+#include "totem/app/InstrumentVisual.h"
 #include "totem/hal/PanelLayout.h"
 #include "totem/hal/SimControlSurface.h"
 
@@ -13,7 +14,7 @@
 namespace totem::testapp {
 
 // The window that represents the drum machine's front panel, drawn to scale and played with the
-// mouse. It only sends simulated hardware events, exactly like the real panel would.
+// mouse and keyboard. It only sends simulated hardware events, exactly like the real panel would.
 //
 //   Touch pad, click        strike (see setVelocity), and a finger on the touch strip
 //   Touch pad, hold         pressure rises from 0 to full
@@ -22,6 +23,8 @@ namespace totem::testapp {
 //   Touch pad, right-click  puts a resting finger there, or takes it away again
 //   Buttons                 pressed while the mouse button is down; right-click holds one down
 //                           until the next right-click
+//   Keys (kPadKeys)         one finger each, at the top, middle or bottom of a strip: like a click
+//                           there. Keys and the mouse together play several fingers at once.
 class HardwarePanel {
 public:
     // Size of the panel drawing, in millimetres.
@@ -40,13 +43,20 @@ public:
     // Call often: raises the pressure of a held pad.
     void update(Uint64 nowNs);
 
+    // A key of kPadKeys, from either window. Returns true if it was one.
+    bool handleKey(const SDL_Event& event);
+
     void setVelocity(float velocity) { velocity_ = velocity; } // of a click on a pad
 
     void draw(ImDrawList& out, const app::DrumMachine& machine) const;
+    void drawScreen(ImDrawList& out, const app::DrumMachine& machine) const;
 
 private:
     enum class Grab { None, Pad, Button };
 
+    void fingerDown(int pad); // a new finger strikes the pad
+    void fingerUp(int pad);   // the pad is let go when its last finger lifts
+    void releaseKeys();
     void press(ImVec2 mm);
     void drag(ImVec2 mm);
     void release();
@@ -66,10 +76,14 @@ private:
 
     float velocity_ = 0.8f;
 
-    // Fingers per pad: the mouse's and the resting one. Below 0 = not there.
+    // Fingers per pad: the mouse's, the resting one and one per key. Below 0 = not there.
     struct Fingers {
         float mouse = -1.0f;
         float resting = -1.0f;
+        std::array<float, 3> keys{-1.0f, -1.0f, -1.0f}; // top, middle, bottom
+        int pressing = 0;     // fingers that struck and are still down
+        Uint64 pressTime = 0; // when the first of them struck
+        float pressure = 0.0f;
     };
     std::array<Fingers, hal::kNumTouchPads> fingers_{};
     int latchedButton_ = -1;
@@ -79,9 +93,9 @@ private:
     int pad_ = 0;                 // when grab_ == Pad
     std::uint16_t button_ = 0;    // when grab_ == Button
     float pressX_ = 0.0f;         // mm
-    Uint64 pressTime_ = 0;
-    float pressure_ = 0.0f;
     float side_ = 0.0f;
+
+    mutable app::InstrumentVisual visual_; // the main screen's picture; keeps its animation between frames
 };
 
 } // namespace totem::testapp

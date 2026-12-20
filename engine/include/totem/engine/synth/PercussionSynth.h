@@ -34,6 +34,11 @@ public:
     void setFollowSequencer(int pad, bool follow) noexcept;
     // Force in newtons for the next render() call, or nullptr. For Force Input nodes.
     void setForce(int pad, const float* force) noexcept;
+    // What Control kLevelControl changes on a pad: a pad setting or a node setting.
+    void setLevelTarget(int pad, const LevelTarget& target) noexcept;
+    // For drawing: the pad to describe (-1 = none), and its description.
+    void watch(int pad) noexcept { watched_ = pad; }
+    void fillView(InstrumentView& view) noexcept;
 
 private:
     struct Pad {
@@ -44,6 +49,7 @@ private:
         bool followSequencer = false;
         float notePitch = kDefaultPitch;
         const float* force = nullptr;
+        LevelTarget levelTarget;
         // A sound cut short would click: its last value slides to 0 instead.
         float lastL = 0.0f, lastR = 0.0f;
         float tailL = 0.0f, tailR = 0.0f;
@@ -52,6 +58,7 @@ private:
 
     double sampleRate_ = 48000.0;
     std::array<Pad, kNumPads> pads_{};
+    int watched_ = -1;
 };
 
 } // namespace totem

@@ -10,6 +10,7 @@ namespace totem {
 namespace {
 constexpr float kQuiet = 1e-5f; // -100 dB
 constexpr double kQuietSeconds = 0.1;
+constexpr float kViewRelease = 0.7f; // per view
 } // namespace
 
 SynthProgram::SynthProgram() = default;
@@ -38,6 +39,13 @@ void SynthProgram::strike(float velocity) noexcept {
         silence(); // being stopped: start afresh
     velocity_ = struck_ ? std::max(velocity_, velocity) : velocity;
     struck_ = true;
+    active_ = true;
+    quietSamples_ = 0;
+}
+
+void SynthProgram::wake() noexcept {
+    if (fadeStep_ > 0.0f || nodes_.empty())
+        return; // being stopped
     active_ = true;
     quietSamples_ = 0;
 }
@@ -75,11 +83,19 @@ void SynthProgram::render(const RenderParams& params, float* outL, float* outR, 
         for (const auto& node : nodes_) {
             node->run(c);
             sounding |= node->sounding();
+            float loudest = 0.0f;
             if (node->type == NodeType::Output) {
                 auto& output = static_cast<synth::OutputNode&>(*node);
                 output.mix(c, outL + done, outR + done, fadeGain_, fadeStep_);
                 peak = std::max(peak, output.peak());
+                loudest = output.peak();
+            } else if (watched_) {
+                const auto& heard = node->type == NodeType::Stop ? node->sound[1] : node->sound[0]; // its clash
+                for (int i = 0; i < c.frames; ++i)
+                    loudest = std::max(loudest, std::abs(heard[static_cast<std::size_t>(i)]));
             }
+            if (watched_)
+                node->loudest = std::max(node->loudest, loudest);
         }
         done += c.frames;
 
@@ -91,6 +107,38 @@ void SynthProgram::render(const RenderParams& params, float* outL, float* outR, 
         quietSamples_ = peak < kQuiet && !sounding ? quietSamples_ + c.frames : 0;
         if (quietSamples_ > kQuietSeconds * sampleRate_)
             silence();
+    }
+}
+
+void SynthProgram::fillView(InstrumentView& view) noexcept {
+    view.nodeCount = 0;
+    view.bodyCount = 0;
+    for (const auto& node : nodes_) {
+        if (view.nodeCount == kMaxPatchNodes)
+            break;
+        NodeView& n = view.nodes[static_cast<std::size_t>(view.nodeCount++)];
+        n.id = node->id;
+        n.type = node->type;
+        const std::size_t params = nodeInfo(node->type).params.size();
+        for (std::size_t p = 0; p < kMaxNodeParams; ++p)
+            n.params[p] = p < params ? node->normalisedSetting(static_cast<int>(p)) : 0.0f;
+        n.control = node->control;
+        n.level = node->loudest;
+        node->loudest *= kViewRelease; // falls away gradually, so a drawing that skips a view still sees it
+        n.strikes = node->strikes;
+        n.velocity = node->strikeVelocity;
+        n.touches = 0;
+        n.hears = node->hears;
+        n.touching = false;
+        if (node->type == NodeType::Striker || node->type == NodeType::MutingHand || node->type == NodeType::ForceInput ||
+            node->type == NodeType::Stop) {
+            const auto& toucher = static_cast<const synth::Toucher&>(*node);
+            n.touches = toucher.body != nullptr ? toucher.body->id : 0;
+            n.touching = toucher.touching();
+        }
+        if ((node->type == NodeType::Head || node->type == NodeType::Bar || node->type == NodeType::Cymbal) &&
+            view.bodyCount < kMaxViewBodies)
+            static_cast<const synth::ModalBody&>(*node).fillView(view.bodies[static_cast<std::size_t>(view.bodyCount++)]);
     }
 }
 
@@ -139,7 +187,11 @@ std::unique_ptr<SynthProgram> compilePatch(const SynthPatch& patch, std::string&
         switch (nodeInfo(from.type).outputs[port].kind) {
         case PortKind::Trigger: to.triggerAmount = std::clamp(l.amount, 0.0f, 1.0f); break;
         case PortKind::Control: to.controlLinks.push_back({&from.control[port], l.toParam, l.amount}); break;
-        case PortKind::Sound: to.soundLinks.push_back({from.sound[port].data(), l.amount}); break;
+        case PortKind::Sound:
+            to.soundLinks.push_back({from.sound[port].data(), l.amount});
+            if (to.hears == 0)
+                to.hears = from.id;
+            break;
         case PortKind::Contact:
             static_cast<synth::ModalBody&>(to).addToucher(&static_cast<synth::Toucher&>(from));
             break;

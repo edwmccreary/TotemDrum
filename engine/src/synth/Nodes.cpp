@@ -18,6 +18,14 @@ constexpr double kLongestContact = 0.040;  // then the hand lets go
 constexpr double kLetGo = 0.005;
 constexpr float kLeft = 0.0005f;           // metres away: it won't come back
 
+// --- Stop constants ---
+constexpr float kSoftStop = 2e-3f;     // seconds a bounce off it lasts, Hardness 0
+constexpr float kHardStop = 5e-5f;     // Hardness 1: metal on metal
+constexpr float kStopLoss = 1.0f;      // s/m: how much of a clash is lost, more the faster it closes
+constexpr float kPressSpeed = 0.01f;   // m/s: lets go this gently
+constexpr float kSteadySeconds = 0.001f; // force that changes slower than this doesn't clash
+constexpr float kDampingSteps = 20.0f; // the damping changes in steps, as recalculating costs time
+
 // Half of (contact time * speed / deepest compression) for that exponent: an integral with this
 // closed form.
 float contactIntegral() {
@@ -103,6 +111,7 @@ protected:
         case NodeType::RestingHand: control = {p.handPosition, p.handAmount}; break;
         case NodeType::Pressure: control[0] = p.pressure; break;
         case NodeType::Side: control[0] = p.side; break;
+        case NodeType::Pedal: control[0] = p.pedal; break;
         case NodeType::Random:
             if (c.struck)
                 control[0] = randomValue(random_);
@@ -257,6 +266,50 @@ private:
     std::uint32_t random_ = 0x2545F491u;
 };
 
+// Snare wires and jingles: they rattle while what they sit on moves enough to throw them about,
+// as loud as it moves beyond that. Follows the sound linked into it.
+class RattleNode final : public Node {
+public:
+    using Node::Node;
+    void silence() noexcept override {
+        follow_ = 0.0f;
+        filter_.reset();
+    }
+    void adopt(const Node& old) noexcept override {
+        const auto& o = static_cast<const RattleNode&>(old);
+        follow_ = o.follow_;
+        filter_ = o.filter_;
+        random_ = o.random_;
+    }
+    bool sounding() const noexcept override { return follow_ > 1e-5f; }
+
+protected:
+    void settingsChanged(const Context& c) noexcept override {
+        const float focus = setting(param::rattle::Focus);
+        filter_.set(setting(param::rattle::Tone), 0.7f + 12.0f * focus * focus, c.sampleRate);
+        attack_ = static_cast<float>(std::exp(-1.0 / (kAttackSeconds * c.sampleRate)));
+        release_ = static_cast<float>(std::exp(-1000.0 / (setting(param::rattle::Release) * c.sampleRate)));
+    }
+    void process(const Context& c) noexcept override {
+        const float focus = setting(param::rattle::Focus);
+        const float gap = setting(param::rattle::Gap);
+        for (std::size_t i = 0; i < static_cast<std::size_t>(c.frames); ++i) {
+            const float x = std::abs(in_[i]);
+            follow_ = x > follow_ ? x + attack_ * (follow_ - x) : follow_ * release_;
+            const Svf::Out o = filter_.next(randomValue(random_));
+            sound[0][i] = std::max(0.0f, follow_ - gap) * (o.low + focus * (o.band - o.low));
+        }
+    }
+
+private:
+    static constexpr double kAttackSeconds = 0.0005;
+    float follow_ = 0.0f;
+    float attack_ = 0.0f;
+    float release_ = 0.0f;
+    Svf filter_;
+    std::uint32_t random_ = 0x6C8E9CF5u;
+};
+
 class FilterNode final : public Node {
 public:
     using Node::Node;
@@ -314,6 +367,8 @@ Node::Node(const PatchNode& node) : id(node.id), type(node.type), info_(nodeInfo
 
 void Node::run(const Context& c) noexcept {
     std::array<float, kMaxNodeParams> now = base_;
+    if (c.pad->overrideParam >= 0 && c.pad->overrideNode == id && c.pad->overrideParam < kMaxNodeParams)
+        now[static_cast<std::size_t>(c.pad->overrideParam)] = c.pad->overrideValue;
     for (const ControlLink& link : controlLinks)
         now[static_cast<std::size_t>(link.param)] += link.amount * *link.source;
     bool changed = preparedRate_ != c.sampleRate;
@@ -329,8 +384,11 @@ void Node::run(const Context& c) noexcept {
         preparedRate_ = c.sampleRate;
         settingsChanged(c);
     }
-    if (c.struck && triggerAmount > 0.0f)
-        trigger(std::min(1.0f, c.velocity * triggerAmount), c);
+    if (c.struck && triggerAmount > 0.0f) {
+        strikeVelocity = std::min(1.0f, c.velocity * triggerAmount);
+        ++strikes;
+        trigger(strikeVelocity, c);
+    }
     if (!soundLinks.empty()) {
         in_.fill(0.0f);
         for (const SoundLink& link : soundLinks)
@@ -338,6 +396,11 @@ void Node::run(const Context& c) noexcept {
                 in_[i] += link.amount * link.source[i];
     }
     process(c);
+}
+
+float Node::normalisedSetting(int p) const noexcept {
+    const auto i = static_cast<std::size_t>(p);
+    return normalised_[i] >= 0.0f ? normalised_[i] : base_[i]; // before the first block: as edited
 }
 
 // --- Striker ------------------------------------------------------------------------------------
@@ -428,6 +491,99 @@ void ForceInput::settingsChanged(const Context&) noexcept {
     strength_ = setting(param::force::Strength);
 }
 
+// --- Stop ---------------------------------------------------------------------------------------
+
+void Stop::silence() noexcept {
+    clash_.fill(0.0f);
+    steady_ = {};
+    if (gap_ < 0.0f && gap_ > -0.5f) // the body has let go of its pressed shape: press in again
+        gap_ = 0.0f;
+}
+
+void Stop::adopt(const Node& node) noexcept {
+    const auto& o = static_cast<const Stop&>(node);
+    gap_ = o.gap_;
+    lastFree_ = o.lastFree_;
+    steady_ = o.steady_;
+    fresh_ = o.fresh_;
+    clash_ = o.clash_;
+}
+
+void Stop::settingsChanged(const Context& c) noexcept {
+    dt_ = static_cast<float>(1.0 / c.sampleRate);
+    position_ = setting(param::stop::Position);
+    width_ = setting(param::stop::Width);
+    maxStep_ = setting(param::stop::Speed) * dt_;
+    smooth_ = 1.0f - std::exp(-dt_ / kSteadySeconds);
+    const float open = setting(param::stop::Open);
+    if (open >= kTouches) {
+        const float apart = (open - kTouches) / (1.0f - kTouches);
+        target_ = setting(param::stop::Gap) * 0.001f * apart * apart * apart; // most of the travel near closed
+    } else {
+        target_ = -kDeepest * (kTouches - open) / kTouches;
+    }
+    // A spring that a body of this mass bounces off in the contact time that Hardness gives.
+    const float seconds = kSoftStop * std::pow(kHardStop / kSoftStop, setting(param::stop::Hardness));
+    const float mass = body != nullptr ? body->mass() : 0.1f;
+    stiffness_ = mass * static_cast<float>(kPi * kPi) / (seconds * seconds);
+}
+
+void Stop::process(const Context& c) noexcept {
+    sound[1] = clash_; // output 1: Clash
+    clash_.fill(0.0f);
+    if (gap_ < -0.5f) // the first block: it is already where it should be
+        gap_ = target_;
+    start_ = gap_;
+    const auto frames = static_cast<float>(c.frames);
+    // It closes at Speed, right into the press: that is the chick. Pressed, it lets go gently until
+    // they part, as a foot does, then opens at Speed.
+    const bool lettingGo = target_ > gap_ && gap_ < 0.0f;
+    const float most = (lettingGo ? kPressSpeed * dt_ : maxStep_) * frames;
+    float end = gap_ + std::clamp(target_ - gap_, -most, most);
+    if (lettingGo)
+        end = std::min(end, 0.0f);
+    if (std::abs(target_ - end) < 1e-9f)
+        end = target_;
+    step_ = (end - gap_) / frames;
+    gap_ = end;
+    if (!touching())
+        fresh_ = true;
+    // Pressed together, it holds the body: the further it presses, the firmer.
+    const float pressed = std::clamp(-gap_ / kDeepest, 0.0f, 1.0f);
+    const float amount = pressed > 0.0f ? setting(param::stop::Damping) * (0.35f + 0.65f * pressed) : 0.0f;
+    damping_ = std::round(amount * kDampingSteps) / kDampingSteps;
+    control[0] = gap_ * 1000.0f;
+    control[1] = pressed;
+}
+
+float Stop::push(int frame, float free, float compliance) noexcept {
+    const float place = start_ + step_ * static_cast<float>(frame + 1);
+    if (fresh_) {
+        fresh_ = false;
+        lastFree_ = free;
+    }
+    const float depth = free - place;
+    const float closing = (free - lastFree_) / dt_ - step_ / dt_;
+    lastFree_ = free;
+    float force = 0.0f;
+    if (depth > 0.0f) {
+        // As for the Striker: dividing by how far both move by the next sample keeps a stiff spring
+        // stable. And never more than puts the body back on its surface by the next sample: more would
+        // throw it off harder than it came.
+        const float elastic = stiffness_ * depth;
+        const float loss = std::max(0.0f, 1.0f + kStopLoss * closing);
+        force = elastic * loss / (1.0f + (stiffness_ * loss + elastic * kStopLoss / dt_) * compliance);
+        if (compliance > 0.0f)
+            force = std::min(force, (depth + std::max(0.0f, closing) * dt_) / compliance);
+    }
+    // Twice high-passed: a force rising evenly, as when pressing in, leaves nothing.
+    steady_[0] += smooth_ * (force - steady_[0]);
+    const float change = force - steady_[0];
+    steady_[1] += smooth_ * (change - steady_[1]);
+    clash_[static_cast<std::size_t>(frame)] += std::abs(change - steady_[1]);
+    return -force; // pushes the body back the way it came
+}
+
 // --- Output -------------------------------------------------------------------------------------
 
 void OutputNode::adopt(const Node& node) noexcept {
@@ -472,16 +628,20 @@ std::unique_ptr<Node> makeNode(const PatchNode& n) {
     case NodeType::RestingHand:
     case NodeType::Pressure:
     case NodeType::Side:
+    case NodeType::Pedal:
     case NodeType::Random: return std::make_unique<PlayerNode>(n);
     case NodeType::Lfo: return std::make_unique<LfoNode>(n);
     case NodeType::Envelope: return std::make_unique<EnvelopeNode>(n);
     case NodeType::Striker: return std::make_unique<Striker>(n);
     case NodeType::MutingHand: return std::make_unique<MutingHand>(n);
     case NodeType::ForceInput: return std::make_unique<ForceInput>(n);
+    case NodeType::Stop: return std::make_unique<Stop>(n);
     case NodeType::Head: return std::make_unique<ModalBody>(n, headModes());
     case NodeType::Bar: return std::make_unique<ModalBody>(n, barModes());
+    case NodeType::Cymbal: return std::make_unique<ModalBody>(n, cymbalModes());
     case NodeType::Tube: return std::make_unique<TubeNode>(n);
     case NodeType::Noise: return std::make_unique<NoiseNode>(n);
+    case NodeType::Rattle: return std::make_unique<RattleNode>(n);
     case NodeType::Filter: return std::make_unique<FilterNode>(n);
     case NodeType::Drive: return std::make_unique<DriveNode>(n);
     case NodeType::Output: return std::make_unique<OutputNode>(n);

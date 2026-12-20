@@ -2,6 +2,7 @@
 
 #include "totem/app/ControlIds.h"
 #include "totem/app/NoteRepeat.h"
+#include "totem/app/Scales.h"
 #include "totem/engine/SampleLoader.h"
 
 #include <algorithm>
@@ -18,6 +19,7 @@ constexpr auto kPatchInterval = std::chrono::milliseconds(10);
 constexpr float kPositionStep = 0.003f; // ignore smaller finger movements
 constexpr float kLightestHand = 0.35f;  // how much the lightest resting finger dampens
 constexpr int kPitchRange = 12;         // semitones up and down on the strip
+constexpr float kEditMargin = 0.08f;    // edit mode: the ends of the strip are the lowest and highest value
 constexpr hal::Rgb kLedOff{0, 0, 0};
 constexpr hal::Rgb kLedBeatColour{255, 255, 255};
 constexpr hal::Rgb kLedPadColour{255, 64, 0};
@@ -28,7 +30,10 @@ constexpr hal::Rgb kLedRecordColour{255, 0, 0};
 
 static_assert(hal::kNumTouchPads == kNumPads && hal::kNumPadButtons == kNumPads);
 
-DrumMachine::DrumMachine(hal::ControlSurface& surface) : surface_(surface), bank_(engine_) {}
+DrumMachine::DrumMachine(hal::ControlSurface& surface) : surface_(surface), bank_(engine_) {
+    for (int pad = 0; pad < kNumPads; ++pad)
+        routed_[static_cast<std::size_t>(pad)] = lastStriker_[static_cast<std::size_t>(pad)] = pad;
+}
 
 DrumMachine::~DrumMachine() {
     // Stop the threads that call into the engine before it is destroyed.
@@ -79,6 +84,7 @@ void DrumMachine::update() {
         if (listener_)
             listener_(event);
     }
+    engine_.readInstrumentView(instrumentView_);
 
     updateRestingFingers();
 
@@ -129,6 +135,14 @@ const SynthPatch* DrumMachine::padPatch(int pad) const {
     return patch ? &*patch : nullptr;
 }
 
+float DrumMachine::pedalZone(int pad) const {
+    const SynthPatch* patch = padPatch(pad);
+    const PatchNode* pedal = patch != nullptr ? patch->findType(NodeType::Pedal) : nullptr;
+    return pedal != nullptr ? patch->get(pedal->id, param::pedal::Zone) : 0.0f;
+}
+
+bool DrumMachine::onPedal(int pad, const TouchPadState::Touch& touch) const { return touch.position < pedalZone(pad); }
+
 bool DrumMachine::setPadPatch(int pad, SynthPatch patch, std::string& error) {
     if (pad < 0 || pad >= kNumPads || compilePatch(patch, error) == nullptr)
         return false;
@@ -170,8 +184,43 @@ void DrumMachine::publishPatches() {
 void DrumMachine::setPadPitch(int pad, float semitones) {
     if (pad < 0 || pad >= kNumPads || padPitch(pad) == semitones)
         return;
-    padPitch_[static_cast<std::size_t>(pad)] = semitones;
-    send(cmd::setPadParam(pad, PadParam::Tune, semitones));
+    applyPadParam(padSettings_[static_cast<std::size_t>(pad)], PadParam::Tune, semitones);
+    send(cmd::setPadParam(pad, PadParam::Tune, padPitch(pad)));
+}
+
+float DrumMachine::parameterValue(int pad, const LevelTarget& target) const {
+    if (pad < 0 || pad >= kNumPads)
+        return 0.0f;
+    if (target.kind == LevelTarget::Kind::Pad)
+        return padParamRange(target.padParam).toNormalised(padParamValue(padSettings(pad), target.padParam));
+    if (target.kind == LevelTarget::Kind::Node)
+        if (const SynthPatch* patch = padPatch(pad))
+            if (const PatchNode* node = patch->findNode(target.node); node != nullptr && target.param < kMaxNodeParams)
+                return node->params[target.param];
+    return 0.0f;
+}
+
+void DrumMachine::setParameterValue(int pad, const LevelTarget& target, float normalised) {
+    if (pad < 0 || pad >= kNumPads)
+        return;
+    normalised = std::clamp(normalised, 0.0f, 1.0f);
+    if (target.kind == LevelTarget::Kind::Pad) {
+        float value = padParamRange(target.padParam).toValue(normalised);
+        if (target.padParam == PadParam::Tune || target.padParam == PadParam::ChokeGroup)
+            value = std::round(value);
+        if (target.padParam == PadParam::PlayMode)
+            value = normalised >= 0.5f ? 1.0f : 0.0f;
+        setPadParam(pad, target.padParam, value);
+        return;
+    }
+    auto& instrument = instruments_[static_cast<std::size_t>(pad)];
+    if (target.kind != LevelTarget::Kind::Node || !instrument.patch || target.param >= kMaxNodeParams)
+        return;
+    // A setting can't break a link, so the patch needn't be checked again.
+    if (PatchNode* node = instrument.patch->findNode(target.node); node != nullptr && node->params[target.param] != normalised) {
+        node->params[target.param] = normalised;
+        instrument.dirty = true;
+    }
 }
 
 // --- Samples ------------------------------------------------------------------------------------
@@ -212,10 +261,132 @@ void DrumMachine::setPadMode(int pad, PadMode mode) {
     send(cmd::padValue(CommandType::PadFreePlay, pad, mode == PadMode::FreePlay ? 1.0f : 0.0f));
 }
 void DrumMachine::setPadParam(int pad, PadParam param, float value) {
-    if (param == PadParam::Tune)
+    if (pad < 0 || pad >= kNumPads)
+        return;
+    if (param == PadParam::Tune) {
         setPadPitch(pad, value);
-    else
-        send(cmd::setPadParam(pad, param, value));
+        return;
+    }
+    applyPadParam(padSettings_[static_cast<std::size_t>(pad)], param, value);
+    send(cmd::setPadParam(pad, param, value));
+}
+
+// --- Function modes -----------------------------------------------------------------------------
+
+FunctionMode DrumMachine::functionMode() const {
+    if (settingPitch_ && (mode_ == FunctionMode::Main || mode_ == FunctionMode::Sequence))
+        return FunctionMode::Pitch;
+    return mode_;
+}
+
+void DrumMachine::setFunctionMode(FunctionMode mode) {
+    if (mode == FunctionMode::Pitch || mode == mode_)
+        return;
+    releaseAllPads(); // what the pads play changes
+    mode_ = mode;
+    controlledPad_ = -1;
+    editPad_ = -1;
+    editPage_ = 0;
+    editButtonHeld_ = false;
+}
+
+void DrumMachine::setControlledPad(int pad) {
+    if (pad < -1 || pad >= kNumPads || pad == controlledPad_)
+        return;
+    releaseAllPads();
+    controlledPad_ = pad;
+}
+
+void DrumMachine::setPadControlScale(int scale) { padControlScale_ = std::clamp(scale, 0, kNumScales - 1); }
+void DrumMachine::setPadControlRoot(int semitones) { padControlRoot_ = std::clamp(semitones, kLowestRoot, kHighestRoot); }
+
+void DrumMachine::setPadControlParameter(int pad, const LevelTarget& target) {
+    if (pad < 0 || pad >= kNumPads)
+        return;
+    LevelTarget t = target;
+    if (t.kind == LevelTarget::Kind::Pad && t.padParam == PadParam::Tune)
+        t = {}; // the pitch goes with the note itself
+    levelTargets_[static_cast<std::size_t>(pad)] = t;
+    send(cmd::setPadLevelTarget(pad, t));
+}
+
+void DrumMachine::selectEditPad(int pad) {
+    if (pad < -1 || pad >= kNumPads)
+        return;
+    editPad_ = pad;
+    editPage_ = 0;
+}
+
+void DrumMachine::openEditPage(int page) {
+    if (editPad_ >= 0 && page >= 0 && static_cast<std::size_t>(page) < parameterPages(padPatch(editPad_)).size())
+        editPage_ = page;
+}
+
+bool DrumMachine::padButtonLit(int pad) const {
+    switch (mode_) {
+    case FunctionMode::PadControl: return pad == controlledPad_;
+    case FunctionMode::Edit: return editPad_ >= 0 && pad == (editButtonHeld_ ? editPad_ : editPage_);
+    default: return touchPad(pad).mode == PadMode::FreePlay;
+    }
+}
+
+ScreenView DrumMachine::screen() const {
+    ScreenView view;
+    view.mode = functionMode();
+    view.text = functionModeName(view.mode);
+    switch (view.mode) {
+    case FunctionMode::Main: view.instrument = true; break;
+    case FunctionMode::PadControl:
+        view.hint = controlledPad_ < 0 ? "press a pad button to choose a pad"
+                                       : "pad " + std::to_string(controlledPad_ + 1);
+        break;
+    case FunctionMode::Edit: {
+        if (editPad_ < 0) {
+            view.hint = "press a pad button to choose a pad";
+            break;
+        }
+        const auto pages = parameterPages(padPatch(editPad_));
+        const ParameterPage& page = pages[static_cast<std::size_t>(std::min<int>(editPage_, static_cast<int>(pages.size()) - 1))];
+        view.grid = true;
+        for (std::size_t i = 0; i < page.size() && i < view.cells.size(); ++i)
+            view.cells[i] = {true, page[i].name, parameterValue(editPad_, page[i].target)};
+        break;
+    }
+    default: break;
+    }
+    return view;
+}
+
+void DrumMachine::padButton(int pad) {
+    switch (mode_) {
+    case FunctionMode::PadControl: setControlledPad(pad); break;
+    case FunctionMode::Edit:
+        if (editPad_ < 0 || editButtonHeld_) {
+            selectEditPad(pad);
+            editButtonUsed_ = editButtonHeld_;
+        } else {
+            openEditPage(pad);
+        }
+        break;
+    default: setPadMode(pad, touchPad(pad).mode == PadMode::Sequencer ? PadMode::FreePlay : PadMode::Sequencer); break;
+    }
+}
+
+// F4: a press turns edit mode on. In edit mode, a press and release turns it off, unless a pad
+// was chosen while it was held.
+void DrumMachine::editButton(bool down) {
+    if (down) {
+        if (mode_ != FunctionMode::Edit) {
+            setFunctionMode(FunctionMode::Edit);
+            return;
+        }
+        editButtonHeld_ = true;
+        editButtonUsed_ = false;
+    } else if (editButtonHeld_) {
+        editButtonHeld_ = false;
+        if (!editButtonUsed_)
+            setFunctionMode(FunctionMode::Main);
+    }
 }
 
 // --- Transport ----------------------------------------------------------------------------------
@@ -314,7 +485,7 @@ void DrumMachine::handleControl(const hal::ControlEvent& e) {
         const bool down = e.value > 0.5f;
         if (const int pad = e.id - ids::kButtonPadBase; pad >= 0 && pad < hal::kNumPadButtons) {
             if (down)
-                setPadMode(pad, touchPad(pad).mode == PadMode::Sequencer ? PadMode::FreePlay : PadMode::Sequencer);
+                padButton(pad);
             break;
         }
         switch (e.id) {
@@ -343,6 +514,15 @@ void DrumMachine::handleControl(const hal::ControlEvent& e) {
                 setNoteRepeat(!noteRepeat_);
             break;
         case ids::kButtonPitch: settingPitch_ = down; break;
+        case ids::kButtonPadControl:
+            if (down)
+                setFunctionMode(mode_ == FunctionMode::PadControl ? FunctionMode::Main : FunctionMode::PadControl);
+            break;
+        case ids::kButtonEdit: editButton(down); break;
+        case ids::kButtonSequence:
+            if (down)
+                setFunctionMode(mode_ == FunctionMode::Sequence ? FunctionMode::Main : FunctionMode::Sequence);
+            break;
         default: break;
         }
         break;
@@ -363,6 +543,8 @@ void DrumMachine::handleControl(const hal::ControlEvent& e) {
 //   side       left dampens the sound, right lets it ring out
 //   strip      where the pad is struck, and other fingers resting there dampen it. With note
 //              repeat on it sets the speed instead (NoteRepeat.h), and with F3 held the pitch.
+//              An instrument with a pedal (a hi-hat) has it on the lowest part of the strip
+//              (pedalZone): a finger there works the pedal, and a strike with it plays nothing else.
 void DrumMachine::handleTouchPad(const hal::ControlEvent& e) {
     using hal::ControlType;
     if (e.id >= touchPads_.size())
@@ -372,24 +554,31 @@ void DrumMachine::handleTouchPad(const hal::ControlEvent& e) {
     case ControlType::PadStrike:
         pad.held = true;
         pad.velocity = e.value;
-        sendSide(e.id, pad.side);
-        strikeLanded(e.id);
-        triggerPad(e.id, e.value);
+        if (mode_ == FunctionMode::Edit)
+            break; // the pads set values
+        routed_[e.id] = soundPad(e.id);
+        if (const auto* striking = strikeLanded(e.id); striking != nullptr && onPedal(routed_[e.id], *striking))
+            break; // the foot on the pedal: the pedal itself makes the sound
+        lastStriker_[static_cast<std::size_t>(routed_[e.id])] = e.id;
+        sounding_[e.id] = true;
+        sendSide(routed_[e.id], pad.side);
+        playStrike(e.id, e.value);
         break;
     case ControlType::PadPressure:
         pad.pressure = e.value;
-        setPadPressure(e.id, e.value);
+        if (sounding_[e.id] && lastStriker_[static_cast<std::size_t>(routed_[e.id])] == e.id)
+            setPadPressure(routed_[e.id], e.value);
         break;
     case ControlType::PadRelease:
         pad.held = false;
         pad.pressure = 0.0f;
-        releasePad(e.id);
-        sendSide(e.id, 0.0f); // ready for the next note; this one keeps the time it had
+        endStrike(e.id);
         break;
     case ControlType::PadSide:
         pad.side = e.value;
-        if (pad.held) // not while the spring returns it to the centre
-            sendSide(e.id, e.value);
+        // Not while the spring returns it to the centre.
+        if (pad.held && sounding_[e.id] && lastStriker_[static_cast<std::size_t>(routed_[e.id])] == e.id)
+            sendSide(routed_[e.id], e.value);
         break;
     case ControlType::TouchDown:
     case ControlType::TouchMove:
@@ -402,9 +591,90 @@ void DrumMachine::sendSide(int pad, float side) {
     send(cmd::padControl(pad, kReleaseTimeControl, 0.5f + 0.5f * side));
 }
 
+int DrumMachine::soundPad(int pad) const {
+    return mode_ == FunctionMode::PadControl && controlledPad_ >= 0 ? controlledPad_ : pad;
+}
+
+int DrumMachine::route(int pad) const {
+    return sounding_[static_cast<std::size_t>(pad)] ? routed_[static_cast<std::size_t>(pad)] : soundPad(pad);
+}
+
+// In pad control mode touch pad N plays the chosen pad, with value N of the setting.
+void DrumMachine::playStrike(int pad, float velocity) {
+    const int target = routed_[static_cast<std::size_t>(pad)];
+    const auto t = static_cast<std::size_t>(target);
+    float pitch = kDefaultPitch;
+    float level = 0.0f; // the pad's own value
+    if (mode_ == FunctionMode::PadControl && controlledPad_ >= 0) {
+        if (levelTargets_[t].kind == LevelTarget::Kind::None)
+            pitch = kDefaultPitch + static_cast<float>(padControlRoot_ + kScales[padControlScale_].degree(pad)) -
+                    padPitch(target); // the note's pitch is added to the pad's own
+        else
+            level = std::max(0.001f, static_cast<float>(pad) / static_cast<float>(kNumPads - 1));
+    }
+    if (level != levelSent_[t]) {
+        levelSent_[t] = level;
+        send(cmd::padControl(target, kLevelControl, level));
+    }
+    send(cmd::noteOn(target, velocity, pitch));
+}
+
+void DrumMachine::endStrike(int pad) {
+    const auto p = static_cast<std::size_t>(pad);
+    if (!sounding_[p])
+        return;
+    sounding_[p] = false;
+    const int target = routed_[p];
+    if (lastStriker_[static_cast<std::size_t>(target)] != pad)
+        return; // another touch pad has played it since
+    releasePad(target);
+    sendSide(target, 0.0f); // ready for the next note; this one keeps the time it had
+}
+
+// Before what the pads play changes: nothing may stay held or resting on the old pads.
+void DrumMachine::releaseAllPads() {
+    for (int id = 0; id < kNumPads; ++id) {
+        TouchPadState& pad = touchPads_[static_cast<std::size_t>(id)];
+        const int target = route(id);
+        endStrike(id);
+        if (pad.handAmount > 0.0f) {
+            pad.handAmount = 0.0f;
+            send(cmd::padControl(target, kHandAmountControl, 0.0f));
+        }
+        if (pad.pedal > 0.0f) {
+            pad.pedal = 0.0f;
+            send(cmd::padControl(target, kPedalControl, 0.0f));
+        }
+        if (pad.repeatTicks != 0) {
+            pad.repeatTicks = 0;
+            send(cmd::padValue(CommandType::PadRepeat, target, 0.0f));
+        }
+        pad.strikePosition = pad.strikeSize = pad.handPosition = 0.0f; // send them again
+    }
+}
+
+// Edit mode: where the finger that touched last lies sets the value of the setting.
+void DrumMachine::editTouch(int id) {
+    const TouchPadState& pad = touchPads_[static_cast<std::size_t>(id)];
+    const TouchPadState::Touch* latest = nullptr;
+    for (const auto& t : pad.touches)
+        if (t.down && (latest == nullptr || t.order > latest->order))
+            latest = &t;
+    if (latest == nullptr || editPad_ < 0)
+        return;
+    const auto pages = parameterPages(padPatch(editPad_));
+    if (static_cast<std::size_t>(editPage_) >= pages.size())
+        return;
+    const ParameterPage& page = pages[static_cast<std::size_t>(editPage_)];
+    if (static_cast<std::size_t>(id) >= page.size())
+        return;
+    setParameterValue(editPad_, page[static_cast<std::size_t>(id)].target,
+                      (latest->position - kEditMargin) / (1.0f - 2.0f * kEditMargin));
+}
+
 // The strike and the touch come from different sensors, in either order. A finger that lands
 // together with a strike is the one that struck; all others are resting.
-void DrumMachine::strikeLanded(int id) {
+const TouchPadState::Touch* DrumMachine::strikeLanded(int id) {
     TouchPadState& pad = touchPads_[static_cast<std::size_t>(id)];
     const auto now = SteadyClock::now();
     TouchPadState::Touch* striking = nullptr;
@@ -420,6 +690,7 @@ void DrumMachine::strikeLanded(int id) {
     // Already matched, or else the next finger to land within kStrikeWindow belongs to it.
     pad.struckAt = striking != nullptr ? SteadyClock::time_point{} : now;
     updateFingers(id);
+    return striking;
 }
 
 void DrumMachine::updateRestingFingers() {
@@ -449,32 +720,48 @@ void DrumMachine::handleTouch(const hal::ControlEvent& e) {
         const auto now = SteadyClock::now();
         touch.order = ++touchCount_;
         touch.resting = false;
-        touch.forPitch = settingPitch_;
+        touch.forPitch = settingPitch();
         touch.landedAt = now;
-        if (now - pad.struckAt < kStrikeWindow)
+        if (now - pad.struckAt < kStrikeWindow && mode_ != FunctionMode::Edit)
             strikeLanded(e.id); // the strike was first
     }
-    if (touch.down && touch.forPitch && settingPitch_)
+    if (mode_ == FunctionMode::Edit) {
+        editTouch(e.id);
+        return;
+    }
+    if (touch.down && touch.forPitch && settingPitch())
         setPadPitch(e.id, std::round((2.0f * touch.position - 1.0f) * kPitchRange));
     updateFingers(e.id);
 }
 
 // Sends what the fingers on a strip mean now.
 void DrumMachine::updateFingers(int id) {
+    if (mode_ == FunctionMode::Edit)
+        return; // the fingers set values instead
     TouchPadState& pad = touchPads_[static_cast<std::size_t>(id)];
+    const int target = route(id);
+    const float zone = pedalZone(target);
+    // Above a pedal, the rest of the strip is the whole instrument.
+    auto played = [zone](const TouchPadState::Touch& t) { return (t.position - zone) / (1.0f - zone); };
     const TouchPadState::Touch* latest = nullptr; // a finger that strikes goes before a resting one
     const TouchPadState::Touch* striking = nullptr;
+    const TouchPadState::Touch* pedal = nullptr;  // the latest on the pedal
     float handWeight = 0.0f;
     float handPosition = 0.0f;
     for (const auto& t : pad.touches) {
         if (!t.down || t.forPitch)
             continue;
+        if (t.position < zone) {
+            if (pedal == nullptr || t.order > pedal->order)
+                pedal = &t;
+            continue;
+        }
         if (latest == nullptr || (latest->resting && !t.resting) || (latest->resting == t.resting && t.order > latest->order))
             latest = &t;
         if (t.resting) {
             const float weight = std::max(0.01f, t.size);
             handWeight += weight;
-            handPosition += weight * t.position;
+            handPosition += weight * played(t);
         } else if (striking == nullptr || t.order > striking->order) {
             striking = &t;
         }
@@ -482,15 +769,21 @@ void DrumMachine::updateFingers(int id) {
     pad.fingerPosition = latest != nullptr ? latest->position : -1.0f;
     sendRepeat(id);
 
+    const float down = pedal != nullptr ? 1.0f - pedal->position / zone : 0.0f;
+    if ((down == 0.0f) != (pad.pedal == 0.0f) || std::abs(down - pad.pedal) >= kPositionStep) {
+        pad.pedal = down;
+        send(cmd::padControl(target, kPedalControl, down));
+    }
+
     if (striking != nullptr && !noteRepeat_) {
-        const float position = std::max(0.001f, striking->position);
+        const float position = std::max(0.001f, played(*striking));
         if (std::abs(position - pad.strikePosition) >= kPositionStep) {
             pad.strikePosition = position;
-            send(cmd::padControl(id, kPositionControl, position));
+            send(cmd::padControl(target, kPositionControl, position));
         }
         if (std::abs(striking->size - pad.strikeSize) >= kPositionStep) {
             pad.strikeSize = striking->size;
-            send(cmd::padControl(id, kSizeControl, striking->size));
+            send(cmd::padControl(target, kSizeControl, striking->size));
         }
     }
     // While repeating, the finger that sets the speed is not a hand muting the drum.
@@ -498,11 +791,11 @@ void DrumMachine::updateFingers(int id) {
     const float amount = muting ? std::min(1.0f, kLightestHand + handWeight) : 0.0f;
     if (muting && std::abs(handPosition / handWeight - pad.handPosition) >= kPositionStep) {
         pad.handPosition = std::max(0.001f, handPosition / handWeight);
-        send(cmd::padControl(id, kHandPositionControl, pad.handPosition));
+        send(cmd::padControl(target, kHandPositionControl, pad.handPosition));
     }
     if (amount != pad.handAmount && (amount == 0.0f || std::abs(amount - pad.handAmount) >= kPositionStep)) {
         pad.handAmount = amount;
-        send(cmd::padControl(id, kHandAmountControl, amount));
+        send(cmd::padControl(target, kHandAmountControl, amount));
     }
 }
 
@@ -518,7 +811,7 @@ void DrumMachine::sendRepeat(int id) {
     if (repeat == pad.repeatTicks)
         return;
     pad.repeatTicks = repeat;
-    send(cmd::padValue(CommandType::PadRepeat, id, static_cast<float>(repeat)));
+    send(cmd::padValue(CommandType::PadRepeat, route(id), static_cast<float>(repeat)));
 }
 
 void DrumMachine::handleEngineEvent(const EngineEvent& e) {
@@ -527,7 +820,8 @@ void DrumMachine::handleEngineEvent(const EngineEvent& e) {
     case EventType::RecordNoteOn:
     case EventType::RecordNoteOff:
     case EventType::RecordPressure:
-    case EventType::RecordControl: {
+    case EventType::RecordControl:
+    case EventType::RecordClearPad: {
         Song before;
         const bool firstOfTake = !takeSaved_;
         if (firstOfTake)
@@ -570,6 +864,10 @@ void DrumMachine::handleEngineEvent(const EngineEvent& e) {
                                            : kLedOff);
         break;
     }
+    case EventType::PadFreePlayChanged:
+        if (e.pad < kNumPads)
+            touchPads_[e.pad].mode = e.value > 0.5f ? PadMode::FreePlay : PadMode::Sequencer;
+        break;
     case EventType::RecordingChanged: surface_.setLed(ids::kLedRecord, e.value > 0.5f ? kLedRecordColour : kLedOff); break;
     case EventType::TempoChanged:
         if (clockSource_ == ClockSource::MidiExternal) // internal tempo is owned here, not echoed back

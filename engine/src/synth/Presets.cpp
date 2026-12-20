@@ -77,6 +77,247 @@ SynthPatch makeHandDrum() {
     return p;
 }
 
+// Tabla, right hand. The black patch of paste (syahi) in the middle loads the skin so that its
+// overtones fall on whole multiples of the pitch (Overtones 1): it sounds like a note. The strokes
+// come from where the finger strikes and where the other fingers rest:
+//   Na   at the rim, a finger resting between rim and patch
+//   Tin  on the open skin, a finger resting there
+//   Tun  on the patch, nothing resting: the lowest mode rings
+//   Te   on the patch, the hand staying down (a resting finger)
+SynthPatch makeTablaDayan() {
+    Builder b;
+    b.patch.name = "Tabla Dayan";
+    const auto strike = b.add(NodeType::Strike, 0.05f, 0.1f);
+    const auto finger = b.add(NodeType::Finger, 0.05f, 0.3f);
+    const auto resting = b.add(NodeType::RestingHand, 0.05f, 0.5f);
+    const auto pressure = b.add(NodeType::Pressure, 0.05f, 0.7f);
+    const auto side = b.add(NodeType::Side, 0.05f, 0.9f);
+    const auto striker = b.add(NodeType::Striker, 0.3f, 0.2f);
+    const auto hand = b.add(NodeType::MutingHand, 0.3f, 0.5f);
+    const auto click = b.add(NodeType::Noise, 0.3f, 0.05f);
+    const auto head = b.add(NodeType::Head, 0.55f, 0.4f);
+    const auto output = b.add(NodeType::Output, 0.95f, 0.4f);
+
+    auto& p = b.patch;
+    p.set(striker, param::striker::Hardness, 0.75f); // one finger, quick
+    p.set(striker, param::striker::Weight, 4.0f);
+    p.set(striker, param::striker::Position, 0.0f);
+    p.set(striker, param::striker::Width, 0.03f);
+    p.set(striker, param::striker::Edge, 0.6f);
+    p.set(striker, param::striker::Damping, 0.5f);
+    p.set(striker, param::striker::Speed, 4.0f);
+    p.set(click, param::noise::Decay, 5.0f);
+    p.set(click, param::noise::Tone, 4500.0f);
+    p.set(hand, param::hand::Position, 0.0f);
+    p.set(hand, param::hand::Width, 0.08f); // one fingertip
+    p.set(head, param::body::Pitch, 293.66f); // D4; tabla are tuned to the singer's Sa
+    p.set(head, param::body::Decay, 1.5f);
+    p.set(head, param::body::HighDamping, 0.55f);
+    p.set(head, param::body::Weight, 50.0f);
+    p.set(head, param::body::Overtones, 1.0f);
+    p.set(head, param::body::Tension, 0.4f);
+    p.set(head, param::body::Glide, 40.0f);
+
+    b.link(strike, 0, striker);
+    b.link(strike, 0, click);
+    b.link(finger, 0, striker, param::striker::Position);
+    b.link(finger, 1, striker, param::striker::Width, 0.3f);
+    b.link(finger, 1, striker, param::striker::Hardness, -0.2f);
+    b.link(striker, 0, head);
+    b.link(resting, 0, hand, param::hand::Position);
+    b.link(resting, 1, hand, param::hand::Amount);
+    b.link(hand, 0, head);
+    b.link(pressure, 0, head, param::body::Pitch, 0.02f); // about a semitone
+    b.link(side, 0, head, param::body::Decay, 0.3f);
+    b.link(head, 0, output);
+    b.link(click, 0, output, 0, 0.25f);
+    return p;
+}
+
+// Tabla, left hand: a large skin on a metal bowl, with the patch off to one side. Pressing the
+// heel of the hand into the skin raises the pitch while it rings (Pressure); a hard Ge also
+// starts sharp and falls (Tension). A flat slap with the hand staying down is Ke.
+SynthPatch makeTablaBayan() {
+    Builder b;
+    b.patch.name = "Tabla Bayan";
+    const auto strike = b.add(NodeType::Strike, 0.05f, 0.1f);
+    const auto finger = b.add(NodeType::Finger, 0.05f, 0.3f);
+    const auto resting = b.add(NodeType::RestingHand, 0.05f, 0.5f);
+    const auto pressure = b.add(NodeType::Pressure, 0.05f, 0.7f);
+    const auto side = b.add(NodeType::Side, 0.05f, 0.9f);
+    const auto striker = b.add(NodeType::Striker, 0.3f, 0.2f);
+    const auto hand = b.add(NodeType::MutingHand, 0.3f, 0.5f);
+    const auto slap = b.add(NodeType::Noise, 0.3f, 0.05f);
+    const auto head = b.add(NodeType::Head, 0.55f, 0.4f);
+    const auto bowl = b.add(NodeType::Tube, 0.75f, 0.6f);
+    const auto output = b.add(NodeType::Output, 0.95f, 0.4f);
+
+    auto& p = b.patch;
+    p.set(striker, param::striker::Hardness, 0.55f);
+    p.set(striker, param::striker::Weight, 9.0f);
+    p.set(striker, param::striker::Position, 0.0f);
+    p.set(striker, param::striker::Width, 0.08f);
+    p.set(striker, param::striker::Edge, 0.5f);
+    p.set(striker, param::striker::Damping, 0.5f);
+    p.set(striker, param::striker::Speed, 4.0f);
+    p.set(slap, param::noise::Decay, 15.0f);
+    p.set(slap, param::noise::Tone, 1500.0f);
+    p.set(hand, param::hand::Position, 0.0f);
+    p.set(hand, param::hand::Width, 0.3f); // the flat of the hand
+    p.set(head, param::body::Pitch, 98.0f);
+    p.set(head, param::body::Decay, 2.0f);
+    p.set(head, param::body::HighDamping, 0.5f);
+    p.set(head, param::body::Weight, 120.0f);
+    p.set(head, param::body::Overtones, 0.6f); // the patch is off centre: only partly harmonic
+    p.set(head, param::body::Tension, 2.5f);
+    p.set(head, param::body::Glide, 120.0f);
+    p.set(bowl, param::tube::Pitch, 70.0f);
+    p.set(bowl, param::tube::Decay, 0.4f);
+    p.set(output, param::output::Level, -9.0f);
+
+    b.link(strike, 0, striker);
+    b.link(strike, 0, slap);
+    b.link(finger, 0, striker, param::striker::Position);
+    b.link(finger, 1, striker, param::striker::Width, 0.4f);
+    b.link(finger, 1, striker, param::striker::Hardness, -0.2f);
+    b.link(striker, 0, head);
+    b.link(resting, 0, hand, param::hand::Position);
+    b.link(resting, 1, hand, param::hand::Amount);
+    b.link(hand, 0, head);
+    b.link(pressure, 0, head, param::body::Pitch, 0.11f); // up to 7 semitones
+    b.link(side, 0, head, param::body::Decay, 0.3f);
+    b.link(head, 0, output);
+    b.link(head, 1, bowl);
+    b.link(bowl, 0, output, 0, 1.5f);
+    b.link(slap, 0, output, 0, 0.3f);
+    return p;
+}
+
+// Snare drum: a stick on the top skin; the wires under the bottom skin rattle while the drum
+// rings (Rattle, fed by the skin's sound). Towards the rim it gets brighter, as a rim shot.
+SynthPatch makeSnare() {
+    Builder b;
+    b.patch.name = "Snare";
+    const auto strike = b.add(NodeType::Strike, 0.05f, 0.1f);
+    const auto finger = b.add(NodeType::Finger, 0.05f, 0.3f);
+    const auto resting = b.add(NodeType::RestingHand, 0.05f, 0.5f);
+    const auto side = b.add(NodeType::Side, 0.05f, 0.8f);
+    const auto stick = b.add(NodeType::Striker, 0.3f, 0.2f);
+    const auto hand = b.add(NodeType::MutingHand, 0.3f, 0.5f);
+    const auto head = b.add(NodeType::Head, 0.55f, 0.4f);
+    const auto shell = b.add(NodeType::Tube, 0.75f, 0.6f);
+    const auto wires = b.add(NodeType::Rattle, 0.75f, 0.2f);
+    const auto output = b.add(NodeType::Output, 0.95f, 0.4f);
+
+    auto& p = b.patch;
+    p.set(stick, param::striker::Hardness, 0.9f);
+    p.set(stick, param::striker::Weight, 14.0f);
+    p.set(stick, param::striker::Position, 0.0f);
+    p.set(stick, param::striker::Width, 0.02f);
+    p.set(stick, param::striker::Edge, 0.4f);
+    p.set(stick, param::striker::Damping, 0.2f);
+    p.set(stick, param::striker::Speed, 5.0f);
+    p.set(hand, param::hand::Position, 0.0f);
+    p.set(head, param::body::Pitch, 190.0f);
+    p.set(head, param::body::Decay, 0.45f);
+    p.set(head, param::body::HighDamping, 0.3f);
+    p.set(head, param::body::Weight, 100.0f);
+    p.set(head, param::body::Tension, 0.8f);
+    p.set(head, param::body::Glide, 30.0f);
+    p.set(shell, param::tube::Pitch, 330.0f);
+    p.set(shell, param::tube::Decay, 0.12f);
+    p.set(wires, param::rattle::Tone, 7000.0f);
+    p.set(wires, param::rattle::Focus, 0.15f);
+    p.set(wires, param::rattle::Gap, 0.01f);
+    p.set(wires, param::rattle::Release, 30.0f);
+    p.set(output, param::output::Level, -12.0f);
+
+    b.link(strike, 0, stick);
+    b.link(finger, 0, stick, param::striker::Position);
+    b.link(stick, 0, head);
+    b.link(resting, 0, hand, param::hand::Position);
+    b.link(resting, 1, hand, param::hand::Amount);
+    b.link(hand, 0, head);
+    b.link(side, 0, head, param::body::Decay, 0.3f);
+    b.link(head, 0, output);
+    b.link(head, 1, shell);
+    b.link(head, 0, wires);
+    b.link(shell, 0, output, 0, 1.0f);
+    b.link(wires, 0, output, 0, 1.5f);
+    return p;
+}
+
+// Hi-hat: two cymbals on a rod, the top one moved by a pedal. The lowest third of the strip is the
+// pedal (DrumMachine sends the finger there as Pedal, and the rest of the strip as the hat):
+// no finger is open, the finger at the top of the third just closes it, lower presses it shut.
+// The bottom cymbal is the Stop:
+//   open         the top cymbal rings freely, its shimmer is the Rattle "wash"
+//   half open    the cymbals beat against each other: the Stop's clash, made into sizzle
+//   closed       pressed together: a short "tsk"
+//   pedal down   the cymbals clap together: the "chick", as loud as the pedal is quick
+// Strikes run from the bell (the bottom of the hat's part of the strip) to the edge (the top).
+SynthPatch makeHiHat() {
+    Builder b;
+    b.patch.name = "Hi-Hat";
+    const auto strike = b.add(NodeType::Strike, 0.05f, 0.1f);
+    const auto finger = b.add(NodeType::Finger, 0.05f, 0.3f);
+    const auto resting = b.add(NodeType::RestingHand, 0.05f, 0.5f);
+    const auto pedal = b.add(NodeType::Pedal, 0.05f, 0.7f);
+    const auto side = b.add(NodeType::Side, 0.05f, 0.9f);
+    const auto stick = b.add(NodeType::Striker, 0.3f, 0.2f);
+    const auto hand = b.add(NodeType::MutingHand, 0.3f, 0.45f);
+    const auto bottom = b.add(NodeType::Stop, 0.3f, 0.7f);
+    const auto top = b.add(NodeType::Cymbal, 0.55f, 0.4f);
+    const auto wash = b.add(NodeType::Rattle, 0.75f, 0.25f);
+    const auto sizzle = b.add(NodeType::Rattle, 0.75f, 0.75f);
+    const auto output = b.add(NodeType::Output, 0.95f, 0.4f);
+
+    auto& p = b.patch;
+    p.set(stick, param::striker::Hardness, 0.85f);
+    p.set(stick, param::striker::Weight, 10.0f);
+    p.set(stick, param::striker::Position, 0.0f);
+    p.set(stick, param::striker::Width, 0.02f);
+    p.set(stick, param::striker::Edge, 0.3f); // the shoulder of the stick on the edge
+    p.set(stick, param::striker::Damping, 0.15f);
+    p.set(stick, param::striker::Speed, 4.0f);
+    p.set(hand, param::hand::Position, 0.0f);
+    p.set(top, param::body::Pitch, 420.0f);
+    p.set(top, param::body::Decay, 5.0f);
+    p.set(top, param::body::HighDamping, 0.1f);
+    p.set(top, param::body::Weight, 250.0f);
+    p.set(top, param::body::Centre, 0.0f);
+    p.set(bottom, param::stop::Gap, 3.0f);
+    p.set(bottom, param::stop::Hardness, 0.8f);
+    p.set(bottom, param::stop::Damping, 0.35f);
+    p.set(bottom, param::stop::Speed, 1.2f); // a quick foot
+    p.set(bottom, param::stop::Position, 1.0f);
+    p.set(wash, param::rattle::Tone, 9000.0f);
+    p.set(wash, param::rattle::Focus, 0.1f);
+    p.set(wash, param::rattle::Gap, 0.0f);
+    p.set(wash, param::rattle::Release, 15.0f);
+    p.set(sizzle, param::rattle::Tone, 6500.0f);
+    p.set(sizzle, param::rattle::Focus, 0.2f);
+    p.set(sizzle, param::rattle::Gap, 0.0f);
+    p.set(sizzle, param::rattle::Release, 6.0f);
+    p.set(output, param::output::Level, -6.0f);
+
+    b.link(strike, 0, stick);
+    b.link(finger, 0, stick, param::striker::Position);
+    b.link(stick, 0, top);
+    b.link(resting, 0, hand, param::hand::Position);
+    b.link(resting, 1, hand, param::hand::Amount);
+    b.link(hand, 0, top);
+    b.link(pedal, 0, bottom, param::stop::Open, -1.0f);
+    b.link(bottom, 0, top);
+    b.link(side, 0, top, param::body::Decay, 0.3f);
+    b.link(top, 0, output);
+    b.link(top, 0, wash);
+    b.link(bottom, 1, sizzle);
+    b.link(wash, 0, output, 0, 1.0f);
+    b.link(sizzle, 0, output, 0, 0.03f); // the clash is in newtons
+    return p;
+}
+
 SynthPatch makeMarimba() {
     Builder b;
     b.patch.name = "Marimba";

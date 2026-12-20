@@ -13,7 +13,9 @@ namespace totem::testapp {
 //   Left Alt     Pause / resume  (hold 1 s: stop all sounds)
 //   Right Ctrl   Record on/off
 //   Right Alt    Undo last recording
-//   F1 - F5      Function buttons
+//   1 - 8        Pad buttons (the number row)
+//   Numpad 1 - 5 Function buttons F1 - F5
+//   (The touch pad keys are in HardwarePanel.)
 //   Mouse wheel  Jog wheel: 1 step per notch, Shift = 10 steps
 class KeyboardMapper {
 public:

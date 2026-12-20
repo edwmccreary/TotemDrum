@@ -4,6 +4,7 @@
 #include "totem/app/ControlIds.h"
 #include "totem/app/DrumMachine.h"
 #include "totem/app/NoteRepeat.h"
+#include "totem/app/Scales.h"
 #include "totem/app/TakeRecorder.h"
 #include "totem/engine/CompiledSong.h"
 #include "totem/engine/Engine.h"
@@ -237,7 +238,7 @@ TEST_CASE("The release time is recorded and played back") {
     CHECK(rig.level() == doctest::Approx(0.70710678f));
 }
 
-TEST_CASE("Free play: the pad ignores the sequencer and isn't recorded") {
+TEST_CASE("Free play: the pad ignores the sequencer") {
     Rig rig;
     Song song = Song::makeDefault();
     for (int pad : {0, 1})
@@ -245,7 +246,6 @@ TEST_CASE("Free play: the pad ignores the sequencer and isn't recorded") {
     rig.setSong(song);
     rig.send(cmd::padValue(CommandType::PadFreePlay, 0, 1.0f));
     rig.send(cmd::make(CommandType::Play));
-    rig.send(cmd::make(CommandType::ToggleRecording));
     rig.render(10);
     rig.send(cmd::noteOn(0, 1.0f)); // sounds
     rig.render(20);
@@ -259,6 +259,82 @@ TEST_CASE("Free play: the pad ignores the sequencer and isn't recorded") {
     }
     CHECK(played == std::vector<int>{0, 1}); // pad 1 by hand, then pad 2 by the sequencer
     CHECK(recorded == 0);
+}
+
+TEST_CASE("Free play: played while recording, the pad is recorded afresh and follows the sequencer again") {
+    Rig rig;
+    Song song = Song::makeDefault();
+    for (int pad : {0, 1})
+        song.laneTrack(song.sequences[0], 0, pad).find(ChannelKind::Gate)->points = {{2000, 1.0f}, {2010, 0.0f}};
+    rig.setSong(song);
+    rig.send(cmd::padValue(CommandType::PadFreePlay, 0, 1.0f));
+    rig.send(cmd::make(CommandType::Play));
+    rig.send(cmd::make(CommandType::ToggleRecording));
+    rig.render(10);
+    rig.send(cmd::noteOn(0, 0.8f));
+    rig.render(5);
+    rig.send(cmd::noteOff(0));
+    rig.render(5);
+
+    std::vector<EventType> types;
+    app::TakeRecorder recorder;
+    for (const EngineEvent& e : rig.events) {
+        const bool padEvent = e.type == EventType::PadTriggered || e.type == EventType::RecordClearPad ||
+                              e.type == EventType::PadFreePlayChanged || e.type == EventType::RecordNoteOn ||
+                              e.type == EventType::RecordNoteOff;
+        if (e.pad == 0 && padEvent)
+            types.push_back(e.type);
+        recorder.apply(song, e);
+    }
+    CHECK(types == std::vector<EventType>{EventType::PadTriggered, EventType::RecordClearPad,
+                                          EventType::PadFreePlayChanged, EventType::RecordNoteOn,
+                                          EventType::RecordNoteOff});
+
+    // Pad 1 holds only the new note; pad 2 is untouched.
+    const Sequence& seq = song.sequences[0];
+    const auto& gate = seq.findTrack(0, 0)->find(ChannelKind::Gate)->points;
+    REQUIRE(gate.size() == 2);
+    CHECK(gate[0].value == 1.0f);
+    CHECK(gate[0].tick < 2000);
+    CHECK(seq.findTrack(0, 1)->find(ChannelKind::Gate)->points.size() == 2);
+
+    // Played again, it is recorded like any other pad: no more clearing.
+    rig.events.clear();
+    rig.send(cmd::noteOn(0, 0.8f));
+    rig.render(5);
+    CHECK(std::none_of(rig.events.begin(), rig.events.end(),
+                       [](const EngineEvent& e) { return e.type == EventType::RecordClearPad; }));
+}
+
+TEST_CASE("Notes played with a pitch of their own keep it when recorded") {
+    Rig rig;
+    Song song = Song::makeDefault();
+    song.laneTrack(song.sequences[0], 0, 3).find(ChannelKind::Gate)->points = {{3000, 1.0f}, {3010, 0.0f}};
+    rig.setSong(song);
+    rig.send(cmd::make(CommandType::Play));
+    rig.send(cmd::make(CommandType::ToggleRecording));
+    rig.render(10);
+    rig.send(cmd::noteOn(3, 0.8f, 67.0f)); // pad control: a fifth up
+    rig.render(5);
+    rig.send(cmd::noteOff(3));
+    rig.render(5);
+    rig.send(cmd::noteOn(3, 0.8f)); // its own pitch
+    rig.render(5);
+    rig.send(cmd::noteOff(3));
+    rig.render(5);
+
+    app::TakeRecorder recorder;
+    for (const EngineEvent& e : rig.events)
+        recorder.apply(song, e);
+    const Track& track = *song.sequences[0].findTrack(0, 3);
+    const auto& gate = track.find(ChannelKind::Gate)->points;
+    const Channel& pitch = *track.find(ChannelKind::Pitch);
+    std::vector<float> pitches;
+    for (const Point& p : gate)
+        if (p.value > 0.0f)
+            pitches.push_back(pitch.valueAt(p.tick));
+    // The note that was already there keeps its own pitch too.
+    CHECK(pitches == std::vector<float>{67.0f, kDefaultPitch, kDefaultPitch});
 }
 
 TEST_CASE("Free play: switching over releases the note the sequencer is holding") {
@@ -382,6 +458,62 @@ TEST_CASE("Drum machine: the striking finger, resting fingers and F3 + strip for
     CHECK(pad.handPosition == doctest::Approx(0.85));
 }
 
+TEST_CASE("Drum machine: a hi-hat's pedal is the lowest third of its strip") {
+    hal::SimControlSurface surface;
+    app::DrumMachine machine(surface);
+    std::string error;
+    REQUIRE(machine.setPadPatch(2, makeHiHat(), error));
+    CHECK(machine.pedalZone(2) == doctest::Approx(1.0 / 3.0));
+    CHECK(machine.pedalZone(1) == 0.0f);
+    const auto& pad = machine.touchPad(2);
+    auto strip = [&](std::initializer_list<float> positions) {
+        hal::StripFrame f;
+        for (float p : positions)
+            f.touches[f.count++] = {p, 0.3f};
+        surface.setStrip(2, f);
+        machine.update();
+    };
+    auto strike = [&] {
+        surface.inject({hal::ControlType::PadStrike, 2, 1.0f});
+        machine.update();
+    };
+    auto wait = [&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        machine.update();
+    };
+    strip({0.1f}); // on the pedal: down 70% of the way
+    wait();
+    CHECK(pad.pedal == doctest::Approx(0.7));
+    CHECK(pad.handAmount == 0.0f); // not a hand muting the cymbal
+    strip({0.1f, 0.8f}); // the stick above it: the rest of the strip is the whole cymbal
+    strike();
+    CHECK(pad.strikePosition == doctest::Approx(0.7));
+    CHECK(pad.pedal == doctest::Approx(0.7));
+    strip({0.8f}); // the foot lifts
+    CHECK(pad.pedal == 0.0f);
+    strip({});
+    surface.inject({hal::ControlType::PadRelease, 2, 0.0f});
+    machine.update();
+
+    strip({0.2f}); // a strike landing on the pedal works the pedal and plays nothing else
+    strike();
+    CHECK(pad.pedal == doctest::Approx(0.4));
+    CHECK(pad.strikePosition == doctest::Approx(0.7));
+    strip({0.2f, 0.5f}); // a finger resting above the pedal mutes the cymbal
+    wait();
+    CHECK(pad.handAmount > 0.3f);
+    CHECK(pad.handPosition == doctest::Approx(0.25));
+    strip({});
+    CHECK(pad.pedal == 0.0f);
+
+    machine.clearPadPatch(2); // a drum again: the whole strip
+    CHECK(machine.pedalZone(2) == 0.0f);
+    strip({0.1f});
+    wait();
+    CHECK(pad.pedal == 0.0f);
+    CHECK(pad.handPosition == doctest::Approx(0.1));
+}
+
 TEST_CASE("Finger position and a resting hand are recorded and played back") {
     Rig rig;
     Song song = Song::makeDefault();
@@ -458,4 +590,137 @@ TEST_CASE("Default kit: 8 sounds in pad order") {
         CHECK(machine.padSample(pad)->name == names[pad]);
         CHECK(machine.padSample(pad)->sampleRate == 48000);
     }
+}
+
+TEST_CASE("Drum machine: function modes, and what the screen shows") {
+    hal::SimControlSurface surface;
+    app::DrumMachine machine(surface);
+    auto press = [&](std::uint16_t id) {
+        surface.inject({hal::ControlType::Button, id, 1.0f});
+        surface.inject({hal::ControlType::Button, id, 0.0f});
+        machine.update();
+    };
+    auto hold = [&](std::uint16_t id, bool down) {
+        surface.inject({hal::ControlType::Button, id, down ? 1.0f : 0.0f});
+        machine.update();
+    };
+    const auto padButton = [](int pad) { return static_cast<std::uint16_t>(app::ids::kButtonPadBase + pad); };
+
+    CHECK(machine.screen().text == "main");
+    CHECK(machine.screen().instrument); // the live picture of the instrument
+    CHECK_FALSE(machine.screen().grid);
+    hold(app::ids::kButtonPitch, true);
+    CHECK(machine.screen().text == "pitch");
+    CHECK_FALSE(machine.screen().instrument);
+    hold(app::ids::kButtonPitch, false);
+
+    press(app::ids::kButtonPadControl);
+    CHECK(machine.functionMode() == app::FunctionMode::PadControl);
+    CHECK(machine.screen().text == "pad control");
+    CHECK(machine.controlledPad() == -1);
+    press(padButton(2)); // chooses the pad instead of toggling free play
+    CHECK(machine.controlledPad() == 2);
+    CHECK(machine.touchPad(2).mode == app::PadMode::Sequencer);
+    CHECK(machine.padButtonLit(2));
+    CHECK_FALSE(machine.padButtonLit(3));
+    hold(app::ids::kButtonPitch, true); // F3 does nothing here
+    CHECK(machine.functionMode() == app::FunctionMode::PadControl);
+    hold(app::ids::kButtonPitch, false);
+
+    press(app::ids::kButtonEdit); // turns pad control off
+    CHECK(machine.functionMode() == app::FunctionMode::Edit);
+    CHECK(machine.controlledPad() == -1);
+    press(app::ids::kButtonSequence);
+    CHECK(machine.screen().text == "sequence");
+    press(padButton(5)); // free play, as in the main mode
+    CHECK(machine.touchPad(5).mode == app::PadMode::FreePlay);
+    CHECK(machine.padButtonLit(5));
+    press(app::ids::kButtonSequence);
+    CHECK(machine.functionMode() == app::FunctionMode::Main);
+    CHECK(machine.padButtonLit(5));
+}
+
+TEST_CASE("Drum machine: edit mode pages, and the strips set the values") {
+    hal::SimControlSurface surface;
+    app::DrumMachine machine(surface);
+    auto hold = [&](std::uint16_t id, bool down) {
+        surface.inject({hal::ControlType::Button, id, down ? 1.0f : 0.0f});
+        machine.update();
+    };
+    auto press = [&](std::uint16_t id) {
+        hold(id, true);
+        hold(id, false);
+    };
+    auto strip = [&](int pad, std::initializer_list<float> positions) {
+        hal::StripFrame f;
+        for (float p : positions)
+            f.touches[f.count++] = {p, 0.3f};
+        surface.setStrip(pad, f);
+        machine.update();
+    };
+    const auto padButton = [](int pad) { return static_cast<std::uint16_t>(app::ids::kButtonPadBase + pad); };
+
+    press(app::ids::kButtonEdit);
+    CHECK(machine.functionMode() == app::FunctionMode::Edit);
+    CHECK_FALSE(machine.screen().grid); // no pad chosen yet
+    press(padButton(1));
+    CHECK(machine.editPad() == 1);
+    CHECK(machine.editPage() == 0);
+
+    // A sample pad: one page of 8.
+    app::ScreenView view = machine.screen();
+    REQUIRE(view.grid);
+    CHECK(view.cells[0].name == "Pitch");
+    CHECK(view.cells[1].name == "Level");
+    CHECK(std::all_of(view.cells.begin(), view.cells.end(), [](const auto& c) { return c.used; }));
+
+    strip(1, {0.97f}); // near the top is the highest value
+    CHECK(machine.padSettings(1).gain == doctest::Approx(2.0f));
+    strip(1, {0.03f});
+    CHECK(machine.padSettings(1).gain == 0.0f);
+    strip(1, {0.5f});
+    CHECK(machine.padSettings(1).gain == doctest::Approx(1.0f));
+    CHECK(machine.screen().cells[1].value == doctest::Approx(0.5f));
+    strip(1, {});
+    strip(0, {0.71f}); // pitch: whole semitones, 3/4 of the way up = +12
+    CHECK(machine.padPitch(1) == 12.0f);
+    strip(0, {});
+    CHECK(machine.padSettings(0).gain == 1.0f); // pad 1 itself is unchanged
+
+    // An instrument: its nodes fill the next pages.
+    std::string error;
+    REQUIRE(machine.setPadPatch(1, makeHandDrum(), error));
+    const auto pages = app::parameterPages(machine.padPatch(1));
+    CHECK(pages.size() >= 4);
+    CHECK(std::all_of(pages.begin(), pages.end(), [](const auto& p) { return !p.empty() && p.size() <= 8; }));
+    press(padButton(1)); // page 2: the head
+    CHECK(machine.editPage() == 1);
+    CHECK(machine.screen().cells[0].name == "Head\nPitch");
+    strip(1, {0.92f}); // its decay, at the top
+    CHECK(machine.parameterValue(1, pages[1][1].target) == doctest::Approx(1.0f));
+    strip(1, {});
+    press(padButton(7)); // there is no page 8
+    CHECK(machine.editPage() == 1);
+
+    // Hold F4 and press a pad button: another pad, and edit mode stays on.
+    hold(app::ids::kButtonEdit, true);
+    press(padButton(4));
+    CHECK(machine.padButtonLit(4));
+    hold(app::ids::kButtonEdit, false);
+    CHECK(machine.functionMode() == app::FunctionMode::Edit);
+    CHECK(machine.editPad() == 4);
+    CHECK(machine.editPage() == 0);
+    press(app::ids::kButtonEdit);
+    CHECK(machine.functionMode() == app::FunctionMode::Main);
+}
+
+TEST_CASE("Scales go up past the octave") {
+    const app::Scale& major = app::kScales[0];
+    std::vector<int> notes;
+    for (int i = 0; i < 8; ++i)
+        notes.push_back(major.degree(i));
+    CHECK(notes == std::vector<int>{0, 2, 4, 5, 7, 9, 11, 12});
+    CHECK(app::kScales[6].degree(5) == 12); // minor pentatonic: 5 notes, then the octave
+    CHECK(app::noteName(0) == "C4");
+    CHECK(app::noteName(-3) == "A3");
 }

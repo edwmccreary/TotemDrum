@@ -103,6 +103,7 @@ void Engine::process(float* outL, float* outR, int numFrames, const float* const
     }
 
     limit(outL, outR, numFrames);
+    publishView(numFrames);
 
     int active = 0;
     for (const Instrument* instrument : rack_)
@@ -128,7 +129,7 @@ void Engine::handleCommand(const Command& c) noexcept {
     switch (c.type) {
     case CommandType::NoteOn:
         if (padValid)
-            liveNoteOn(c.pad, c.value);
+            liveNoteOn(c.pad, c.value, c.pitch);
         break;
     case CommandType::NoteOff:
         if (padValid)
@@ -156,6 +157,7 @@ void Engine::handleCommand(const Command& c) noexcept {
     case CommandType::AssignSample: pads_.sampler.assignSample(c.pad, c.sample); break;
     case CommandType::SetPadProgram: pads_.synth.setProgram(c.pad, c.program); break;
     case CommandType::SetPadParam: pads_.setPadParam(c.pad, c.param, c.value); break;
+    case CommandType::SetPadLevelTarget: pads_.setLevelTarget(c.pad, c.target); break;
     case CommandType::SetSong: sequencer_.setSong(c.song); break;
 
     case CommandType::SetTempo:
@@ -325,12 +327,13 @@ void Engine::onTick() noexcept {
 
 double Engine::currentSongPosition() const noexcept { return tickPos_ + clock_.tickPhase(); }
 
-void Engine::liveNoteOn(int pad, float velocity) noexcept {
+void Engine::liveNoteOn(int pad, float velocity, float pitch) noexcept {
     LivePad& p = livePads_[pad];
     if (p.held)
         endLiveNote(pad);
     p.held = true;
     p.velocity = velocity;
+    p.pitch = pitch > 0.0f ? pitch : kDefaultPitch;
     p.struckAt = elapsedTicks_;
     playLiveNote(pad, velocity);
 }
@@ -344,9 +347,17 @@ void Engine::liveNoteOff(int pad) noexcept {
 
 void Engine::playLiveNote(int pad, float velocity) noexcept {
     LivePad& p = livePads_[pad];
-    if (pads_.noteOn(pad, kDefaultPitch, velocity, NoteSource::Live))
+    watchPad(pad, velocity);
+    if (pads_.noteOn(pad, p.pitch, velocity, NoteSource::Live))
         postEvent(EventType::PadTriggered, pad, velocity);
-    if (recording_ && !p.freePlay && sequencerPlaying() && postRecordEvent(EventType::RecordNoteOn, pad, velocity)) {
+    // A pad in free play that is played while recording is recorded afresh, and from then on it
+    // plays its new notes.
+    if (recording_ && p.freePlay && sequencerPlaying() && postRecordEvent(EventType::RecordClearPad, pad, 0.0f)) {
+        setFreePlay(pad, false);
+        postEvent(EventType::PadFreePlayChanged, pad, 0.0f);
+    }
+    if (recording_ && !p.freePlay && sequencerPlaying() &&
+        postRecordEvent(EventType::RecordNoteOn, pad, velocity, 0, p.pitch)) {
         recordedHeld_ |= 1u << pad;
         for (int i = 0; i < kNumPadControls; ++i)
             postRecordEvent(EventType::RecordControl, pad, p.controls[static_cast<std::size_t>(i)], kPadControls[i]);
@@ -356,7 +367,7 @@ void Engine::playLiveNote(int pad, float velocity) noexcept {
 }
 
 void Engine::endLiveNote(int pad) noexcept {
-    pads_.noteOff(pad, kDefaultPitch, NoteSource::Live);
+    pads_.noteOff(pad, livePads_[pad].pitch, NoteSource::Live);
     if (isRecorded(pad)) {
         recordedHeld_ &= ~(1u << pad);
         postRecordEvent(EventType::RecordNoteOff, pad, 0.0f);
@@ -375,7 +386,9 @@ void Engine::liveControl(int pad, int control, float value) noexcept {
     if (known == std::end(kPadControls))
         return;
     // 0 means "not set" to the sequencer, so the lowest value is just above it.
-    const float lowest = control == kHandAmountControl ? 0.0f : control == kReleaseTimeControl ? 0.01f : 0.001f;
+    const float lowest = control == kHandAmountControl || control == kLevelControl || control == kPedalControl ? 0.0f
+                         : control == kReleaseTimeControl                       ? 0.01f
+                                                                                : 0.001f;
     value = std::clamp(value, lowest, 1.0f);
     LivePad& p = livePads_[pad];
     p.controls[static_cast<std::size_t>(known - std::begin(kPadControls))] = value;
@@ -435,15 +448,17 @@ void Engine::closeRecordedNotes() noexcept {
     recordedHeld_ = 0;
 }
 
-// A hand still resting when recording ends is lifted there, or it would dampen the pad for ever.
+// A hand (or pedal) still down when recording ends is lifted there, or it would stay down for ever.
 void Engine::closeRecordedHands() noexcept {
     if (!sequencerPlaying())
         return;
-    const auto amount = static_cast<std::size_t>(
-        std::find(std::begin(kPadControls), std::end(kPadControls), kHandAmountControl) - std::begin(kPadControls));
-    for (int pad = 0; pad < kNumPads; ++pad)
-        if (const LivePad& p = livePads_[pad]; !p.freePlay && p.controls[amount] > 0.0f)
-            postRecordEvent(EventType::RecordControl, pad, 0.0f, kHandAmountControl);
+    for (const int control : {kHandAmountControl, kPedalControl}) {
+        const auto i = static_cast<std::size_t>(
+            std::find(std::begin(kPadControls), std::end(kPadControls), control) - std::begin(kPadControls));
+        for (int pad = 0; pad < kNumPads; ++pad)
+            if (const LivePad& p = livePads_[pad]; !p.freePlay && p.controls[i] > 0.0f)
+                postRecordEvent(EventType::RecordControl, pad, 0.0f, control);
+    }
 }
 
 // What the sequencer last did with a pad's hand, side and pressure only counts while it plays.
@@ -452,7 +467,7 @@ void Engine::updateFollowSequencer() noexcept {
         pads_.synth.setFollowSequencer(pad, state_ == TransportState::Playing && !livePads_[pad].freePlay);
 }
 
-bool Engine::postRecordEvent(EventType type, int pad, float value, int control) noexcept {
+bool Engine::postRecordEvent(EventType type, int pad, float value, int control, float pitch) noexcept {
     Sequencer::RecordPosition where;
     if (!sequencer_.recordPosition(where))
         return false;
@@ -461,6 +476,7 @@ bool Engine::postRecordEvent(EventType type, int pad, float value, int control) 
     e.pad = static_cast<std::uint8_t>(pad);
     e.control = static_cast<std::uint8_t>(control);
     e.value = value;
+    e.pitch = pitch;
     e.position = where.tick;
     e.id = where.sequenceId;
     e.reverse = where.reverse;
@@ -474,6 +490,8 @@ void Engine::sequencerNoteOn(int instrument, int lane, float pitch, float veloci
         return;
     if (instrument == 0 && lane >= 0 && lane < kNumPads && livePads_[lane].freePlay)
         return;
+    if (instrument == 0)
+        watchPad(lane, velocity);
     if (rack_[instrument]->noteOn(lane, pitch, velocity, NoteSource::Sequencer) && instrument == 0)
         postEvent(EventType::PadTriggered, lane, velocity);
 }
@@ -501,6 +519,26 @@ void Engine::limit(float* outL, float* outR, int numFrames) noexcept {
         outL[i] *= limiterGain_;
         outR[i] *= limiterGain_;
     }
+}
+
+void Engine::watchPad(int pad, float velocity) noexcept {
+    viewPad_ = pad;
+    viewVelocity_ = velocity;
+    ++viewHits_;
+    pads_.synth.watch(pad);
+}
+
+void Engine::publishView(int numFrames) noexcept {
+    viewFrames_ += numFrames;
+    if (viewFrames_ < kViewSeconds * sampleRate_)
+        return;
+    viewFrames_ = 0;
+    InstrumentView& view = view_.back();
+    view.pad = viewPad_;
+    view.hits = viewHits_;
+    view.velocity = viewVelocity_;
+    pads_.synth.fillView(view);
+    view_.publish();
 }
 
 void Engine::renderVoices(float* outL, float* outR, int numFrames) noexcept {

@@ -208,8 +208,8 @@ void drawPanel(app::DrumMachine& machine, hal::SimControlSurface& surface, int c
     if (ImGui::BeginTabItem("Sounds")) {
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
         ImGui::SliderFloat("Velocity of a mouse click", &velocity, 0.05f, 1.0f, "%.2f");
-        ImGui::Text("F1 note repeat: %s     F3 pitch by strip: %s", machine.noteRepeat() ? "ON" : "off",
-                    machine.settingPitch() ? "HELD" : "off");
+        ImGui::Text("Mode: %s     F1 (Num 1) note repeat: %s", app::functionModeName(machine.functionMode()),
+                    machine.noteRepeat() ? "ON" : "off");
         instruments.draw(machine);
         ImGui::EndTabItem();
     }
@@ -233,7 +233,9 @@ void drawPanel(app::DrumMachine& machine, hal::SimControlSurface& surface, int c
     ImGui::SeparatorText("Keys");
     ImGui::TextUnformatted("Space: play from start    Left Alt: pause/resume (hold 1 s: stop all sounds)\n"
                            "Right Ctrl: record on/off    Right Alt: undo    Mouse wheel: jog (Shift = x10)\n"
-                           "F1: note repeat on/off    F3 (hold) + touch strip: pad pitch");
+                           "Touch pads: Q A Z / W S X / ... / I K , (top, middle, bottom)    Pad buttons: 1 - 8\n"
+                           "Numpad 1 - 5: F1 - F5    F1: note repeat on/off    F3 (hold) + touch strip: pad pitch\n"
+                           "F2: pad control on/off    F4: edit on/off (hold F4 + pad button: another pad)    F5: sequence");
     ImGui::SeparatorText("Audio");
     const auto& audio = machine.audioDevice();
     ImGui::Text("%s / %s, %.0f Hz, %u frames (%.2f ms)", audio.apiName().c_str(), audio.deviceName().c_str(),
@@ -401,7 +403,10 @@ int main(int argc, char** argv) {
         if (SDL_WaitEventTimeout(&event, 1)) {
             do {
                 ImGui_ImplSDL3_ProcessEvent(&event);
-                keyboard.handle(event);
+                // Typing into a slider of the test window must not play the pads.
+                ImGui::SetCurrentContext(testWindow.context);
+                if (!ImGui::GetIO().WantTextInput && !hardware.handleKey(event))
+                    keyboard.handle(event);
                 if (SDL_GetWindowFromEvent(&event) == hardwareWindow.window)
                     hardware.handle(event);
                 if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)

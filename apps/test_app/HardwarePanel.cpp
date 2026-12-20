@@ -1,14 +1,19 @@
 #include "HardwarePanel.h"
 
+#include "ImGuiCanvas.h"
+
 #include "totem/app/ControlIds.h"
 #include "totem/hal/PanelLayout.h"
 
+#include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_mouse.h>
+#include <SDL3/SDL_video.h>
 #include <SDL3/SDL_timer.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 namespace totem::testapp {
 
@@ -59,6 +64,16 @@ constexpr float kSideDeadZone = 2.0f;      // mm, so sliding up and down doesn't
 constexpr float kSideFullDrag = 20.0f;     // mm of dragging past the dead zone for a full tilt
 constexpr float kSideTravel = 3.0f;        // mm the pad visibly moves
 
+// Keys for the top, middle and bottom of each touch strip.
+constexpr SDL_Scancode kPadKeys[hal::kNumTouchPads][3] = {
+    {SDL_SCANCODE_Q, SDL_SCANCODE_A, SDL_SCANCODE_Z}, {SDL_SCANCODE_W, SDL_SCANCODE_S, SDL_SCANCODE_X},
+    {SDL_SCANCODE_E, SDL_SCANCODE_D, SDL_SCANCODE_C}, {SDL_SCANCODE_R, SDL_SCANCODE_F, SDL_SCANCODE_V},
+    {SDL_SCANCODE_T, SDL_SCANCODE_G, SDL_SCANCODE_B}, {SDL_SCANCODE_Y, SDL_SCANCODE_H, SDL_SCANCODE_N},
+    {SDL_SCANCODE_U, SDL_SCANCODE_J, SDL_SCANCODE_M}, {SDL_SCANCODE_I, SDL_SCANCODE_K, SDL_SCANCODE_COMMA},
+};
+constexpr float kKeyPositions[3] = {5.0f / 6.0f, 0.5f, 1.0f / 6.0f}; // the middle of each third of the strip
+
+constexpr ImU32 kKeyLabelColour = IM_COL32(85, 87, 95, 255);
 constexpr ImU32 kPanelColour = IM_COL32(38, 39, 43, 255);
 constexpr ImU32 kPadColour = IM_COL32(62, 64, 70, 255);
 constexpr ImU32 kPadPressedColour = IM_COL32(255, 120, 40, 255);
@@ -69,7 +84,12 @@ constexpr ImU32 kOutlineColour = IM_COL32(110, 112, 120, 255);
 constexpr ImU32 kTextColour = IM_COL32(205, 205, 210, 255);
 constexpr ImU32 kFingerColour = IM_COL32(90, 200, 255, 255);
 constexpr ImU32 kRestingColour = IM_COL32(150, 130, 220, 255);
+constexpr ImU32 kPedalZoneColour = IM_COL32(40, 34, 60, 255);
 constexpr ImU32 kOnColour = IM_COL32(80, 220, 120, 255);
+constexpr ImU32 kLitButtonColour = IM_COL32(60, 165, 95, 255);
+constexpr ImU32 kScreenTextColour = IM_COL32(255, 255, 255, 255);
+constexpr ImU32 kScreenHintColour = IM_COL32(140, 140, 145, 255);
+constexpr ImU32 kScreenBarColour = IM_COL32(110, 0, 0, 255);
 
 // Where a height on the panel is on a strip: 0 = bottom, 1 = top.
 float stripPosition(int pad, float yMm) {
@@ -118,11 +138,9 @@ void HardwarePanel::press(ImVec2 mm) {
         grab_ = Grab::Pad;
         pad_ = i;
         pressX_ = mm.x;
-        pressTime_ = SDL_GetTicksNS();
-        pressure_ = 0.0f;
         side_ = 0.0f;
         setFinger(mm.y);
-        surface_.inject({hal::ControlType::PadStrike, static_cast<std::uint16_t>(i), velocity_});
+        fingerDown(i);
         return;
     }
     if (const int id = buttonAt(mm); id >= 0 && id != latchedButton_) {
@@ -184,8 +202,8 @@ void HardwarePanel::drag(ImVec2 mm) {
 void HardwarePanel::release() {
     if (grab_ == Grab::Pad) {
         const auto id = static_cast<std::uint16_t>(pad_);
-        surface_.inject({hal::ControlType::PadRelease, id, 0.0f});
         clearFinger();
+        fingerUp(pad_);
         if (side_ != 0.0f)
             surface_.inject({hal::ControlType::PadSide, id, 0.0f}); // the spring
         side_ = 0.0f;
@@ -193,6 +211,56 @@ void HardwarePanel::release() {
         surface_.inject({hal::ControlType::Button, button_, 0.0f});
     }
     grab_ = Grab::None;
+}
+
+void HardwarePanel::fingerDown(int pad) {
+    Fingers& f = fingers_[static_cast<std::size_t>(pad)];
+    if (f.pressing++ == 0) {
+        f.pressTime = SDL_GetTicksNS();
+        f.pressure = 0.0f;
+    }
+    surface_.inject({hal::ControlType::PadStrike, static_cast<std::uint16_t>(pad), velocity_});
+}
+
+void HardwarePanel::fingerUp(int pad) {
+    Fingers& f = fingers_[static_cast<std::size_t>(pad)];
+    if (f.pressing > 0 && --f.pressing == 0)
+        surface_.inject({hal::ControlType::PadRelease, static_cast<std::uint16_t>(pad), 0.0f});
+}
+
+bool HardwarePanel::handleKey(const SDL_Event& event) {
+    if (event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP)
+        return false;
+    for (int pad = 0; pad < hal::kNumTouchPads; ++pad)
+        for (std::size_t region = 0; region < 3; ++region) {
+            if (event.key.scancode != kPadKeys[pad][region])
+                continue;
+            float& finger = fingers_[static_cast<std::size_t>(pad)].keys[region];
+            const bool down = event.type == SDL_EVENT_KEY_DOWN;
+            if (down == (finger >= 0.0f)) // auto-repeat, or a key-up we already handled
+                return true;
+            finger = down ? kKeyPositions[region] : -1.0f;
+            sendStrip(pad); // the finger lands, then the strike: as the hardware reports them
+            if (down)
+                fingerDown(pad);
+            else
+                fingerUp(pad);
+            return true;
+        }
+    return false;
+}
+
+// The key-up of a key never arrives when another program takes the keyboard.
+void HardwarePanel::releaseKeys() {
+    for (int pad = 0; pad < hal::kNumTouchPads; ++pad)
+        for (std::size_t region = 0; region < 3; ++region) {
+            float& finger = fingers_[static_cast<std::size_t>(pad)].keys[region];
+            if (finger < 0.0f)
+                continue;
+            finger = -1.0f;
+            sendStrip(pad);
+            fingerUp(pad);
+        }
 }
 
 void HardwarePanel::setFinger(float yMm) {
@@ -208,20 +276,25 @@ void HardwarePanel::clearFinger() {
 void HardwarePanel::sendStrip(int pad) {
     const Fingers& f = fingers_[static_cast<std::size_t>(pad)];
     hal::StripFrame frame;
-    for (const float position : {f.resting, f.mouse})
-        if (position >= 0.0f)
+    for (const float position : {f.resting, f.mouse, f.keys[0], f.keys[1], f.keys[2]})
+        if (position >= 0.0f && frame.count < hal::kMaxTouchesPerPad)
             frame.touches[frame.count++] = {position, kFingerSize};
     surface_.setStrip(pad, frame);
 }
 
 void HardwarePanel::update(Uint64 nowNs) {
-    if (grab_ != Grab::Pad || nowNs < pressTime_)
-        return;
-    const double held = static_cast<double>(nowNs - pressTime_) * 1e-9;
-    const auto pressure = static_cast<float>(std::clamp((held - kPressureDelay) / kPressureRise, 0.0, 1.0));
-    if (pressure - pressure_ >= kPressureStep || (pressure >= 1.0f && pressure_ < 1.0f)) {
-        pressure_ = pressure;
-        surface_.inject({hal::ControlType::PadPressure, static_cast<std::uint16_t>(pad_), pressure});
+    if (SDL_GetKeyboardFocus() == nullptr) // neither of our windows has the keyboard
+        releaseKeys();
+    for (int pad = 0; pad < hal::kNumTouchPads; ++pad) {
+        Fingers& f = fingers_[static_cast<std::size_t>(pad)];
+        if (f.pressing == 0 || nowNs < f.pressTime)
+            continue;
+        const double held = static_cast<double>(nowNs - f.pressTime) * 1e-9;
+        const auto pressure = static_cast<float>(std::clamp((held - kPressureDelay) / kPressureRise, 0.0, 1.0));
+        if (pressure - f.pressure >= kPressureStep || (pressure >= 1.0f && f.pressure < 1.0f)) {
+            f.pressure = pressure;
+            surface_.inject({hal::ControlType::PadPressure, static_cast<std::uint16_t>(pad), pressure});
+        }
     }
 }
 
@@ -236,19 +309,14 @@ void HardwarePanel::draw(ImDrawList& out, const app::DrumMachine& machine) const
         const ImVec2 p = toPixels(xMm, yMm);
         out.AddText(ImGui::GetFont(), size, {p.x - extent.x / 2.0f, p.y - extent.y / 2.0f}, colour, s);
     };
-    auto button = [&](const Rect& r, int id, const char* label) {
+    auto button = [&](const Rect& r, int id, const char* label, bool lit = false) {
         const bool down = (grab_ == Grab::Button && button_ == id) || latchedButton_ == id;
-        fill(r, down ? kButtonPressedColour : kButtonColour);
-        text(r.x + r.w / 2.0f, r.y + r.h / 2.0f, 5.0f, down ? kStripColour : kTextColour, label);
+        fill(r, down ? kButtonPressedColour : lit ? kLitButtonColour : kButtonColour);
+        text(r.x + r.w / 2.0f, r.y + r.h / 2.0f, 5.0f, down || lit ? kStripColour : kTextColour, label);
     };
 
     fill({0.0f, 0.0f, kWidth, kHeight}, kPanelColour);
-
-    // Display: placeholder until the screen layout is designed.
-    fill(kDisplay, IM_COL32(0, 0, 0, 255));
-    out.AddRect(toPixels(kDisplay.x, kDisplay.y), toPixels(kDisplay.x + kDisplay.w, kDisplay.y + kDisplay.h),
-                kOutlineColour, rounding);
-    text(kCentreX, kDisplay.y + kDisplay.h / 2.0f, 6.0f, IM_COL32(120, 120, 125, 255), "7\" touch display  800 x 480");
+    drawScreen(out, machine);
 
     char label[8];
     for (int i = 0; i < hal::kNumTouchPads; ++i) {
@@ -263,8 +331,19 @@ void HardwarePanel::draw(ImDrawList& out, const app::DrumMachine& machine) const
             const float y = strip.y + strip.h * static_cast<float>(line) / 3.0f;
             out.AddLine(toPixels(strip.x + shift, y), toPixels(strip.x + strip.w + shift, y), kPadColour, 1.0f);
         }
+        if (const float zone = machine.pedalZone(i); zone > 0.0f) { // a hi-hat: the pedal below the line
+            const float y = strip.y + strip.h * (1.0f - zone);
+            out.AddRectFilled(toPixels(strip.x + shift, y), toPixels(strip.x + strip.w + shift, strip.y + strip.h),
+                              kPedalZoneColour);
+            out.AddLine(toPixels(strip.x + shift, y), toPixels(strip.x + strip.w + shift, y), kRestingColour, 1.5f);
+        }
         std::snprintf(label, sizeof(label), "%d", i + 1);
         text(strip.x + strip.w / 2.0f, kPadTop - 4.0f, 5.0f, kTextColour, label);
+        for (std::size_t region = 0; region < 3; ++region) { // the keys that play it
+            const char* key = SDL_GetKeyName(SDL_GetKeyFromScancode(kPadKeys[i][region], SDL_KMOD_NONE, false));
+            text(strip.x + strip.w - 3.5f + shift, strip.y + (1.0f - kKeyPositions[region]) * strip.h, 4.0f,
+                 kKeyLabelColour, key);
+        }
         for (const auto& touch : state.touches) {
             if (!touch.down)
                 continue;
@@ -273,16 +352,93 @@ void HardwarePanel::draw(ImDrawList& out, const app::DrumMachine& machine) const
                                 touch.resting ? kRestingColour : kFingerColour);
         }
 
-        button(padButtonRect(i), app::ids::kButtonPadBase + i, label);
+        button(padButtonRect(i), app::ids::kButtonPadBase + i, label, machine.padButtonLit(i));
     }
     for (int i = 0; i < hal::kNumFunctionButtons; ++i) {
-        std::snprintf(label, sizeof(label), "F%d", i + 1);
         const Rect r = functionButtonRect(i);
+        std::snprintf(label, sizeof(label), "Num %d", i + 1); // its key
+        text(r.x + r.w / 2.0f, r.y + r.h + 3.5f, 3.5f, kKeyLabelColour, label);
+        std::snprintf(label, sizeof(label), "F%d", i + 1);
         button(r, app::ids::kButtonFunctionBase + i, label);
         const int id = app::ids::kButtonFunctionBase + i;
-        if ((id == app::ids::kButtonRepeat && machine.noteRepeat()) || (id == app::ids::kButtonPitch && machine.settingPitch()))
+        const app::FunctionMode mode = machine.toggledMode();
+        const bool on = (id == app::ids::kButtonRepeat && machine.noteRepeat()) ||
+                        (id == app::ids::kButtonPitch && machine.settingPitch()) ||
+                        (id == app::ids::kButtonPadControl && mode == app::FunctionMode::PadControl) ||
+                        (id == app::ids::kButtonEdit && mode == app::FunctionMode::Edit) ||
+                        (id == app::ids::kButtonSequence && mode == app::FunctionMode::Sequence);
+        if (on)
             out.AddRect(toPixels(r.x, r.y), toPixels(r.x + r.w, r.y + r.h), kOnColour, rounding, 0, 1.0f * scale_);
     }
+}
+
+// The 800 x 480 touch display, drawn from what the drum machine says it shows.
+void HardwarePanel::drawScreen(ImDrawList& out, const app::DrumMachine& machine) const {
+    const app::ScreenView view = machine.screen();
+    const ImVec2 origin = toPixels(kDisplay.x, kDisplay.y);
+    const ImVec2 end = toPixels(kDisplay.x + kDisplay.w, kDisplay.y + kDisplay.h);
+    const float sx = (end.x - origin.x) / static_cast<float>(app::kScreenWidth); // panel pixels per screen pixel
+    const float sy = (end.y - origin.y) / static_cast<float>(app::kScreenHeight);
+    auto at = [&](float x, float y) { return ImVec2{origin.x + x * sx, origin.y + y * sy}; };
+
+    // Text as large as fits in w x h screen pixels (at most `largest` high), centred on (x, y).
+    auto fitted = [&](float x, float y, float w, float h, float largest, ImU32 colour, const std::string& s) {
+        ImFont* font = ImGui::GetFont();
+        const ImVec2 unit = font->CalcTextSizeA(1.0f, FLT_MAX, 0.0f, s.c_str());
+        if (unit.x <= 0.0f)
+            return;
+        const float size = std::min({w * sx / unit.x, h * sy / unit.y, largest * sy});
+        const auto lines = static_cast<float>(std::count(s.begin(), s.end(), '\n') + 1);
+        const float lineHeight = size * unit.y / lines;
+        std::size_t start = 0;
+        float top = origin.y + y * sy - unit.y * size / 2.0f;
+        while (start <= s.size()) { // each line centred
+            const std::size_t stop = std::min(s.find('\n', start), s.size());
+            const std::string line = s.substr(start, stop - start);
+            const float width = font->CalcTextSizeA(size, FLT_MAX, 0.0f, line.c_str()).x;
+            out.AddText(font, size, {origin.x + x * sx - width / 2.0f, top}, colour, line.c_str());
+            top += lineHeight;
+            start = stop + 1;
+        }
+    };
+
+    out.AddRectFilled(origin, end, IM_COL32(0, 0, 0, 255));
+    if (view.instrument) {
+        // Same scale both ways, so circles stay round; the panel's display isn't exactly 5:3.
+        const float scale = std::min(sx, sy);
+        const ImVec2 corner{origin.x + (end.x - origin.x - scale * static_cast<float>(app::kScreenWidth)) / 2.0f,
+                            origin.y + (end.y - origin.y - scale * static_cast<float>(app::kScreenHeight)) / 2.0f};
+        out.PushClipRect(origin, end, true);
+        ImGuiCanvas canvas(out, corner, scale);
+        const InstrumentView& instrument = machine.instrumentView();
+        const app::TouchPadState* touch = instrument.pad >= 0 ? &machine.touchPad(instrument.pad) : nullptr;
+        visual_.draw(canvas, instrument, touch, static_cast<double>(SDL_GetTicksNS()) * 1e-9);
+        out.PopClipRect();
+    } else if (view.grid) {
+        constexpr int kColumns = 4;
+        constexpr float kCellW = static_cast<float>(app::kScreenWidth) / kColumns;
+        constexpr float kCellH = static_cast<float>(app::kScreenHeight) / 2.0f;
+        const float line = std::max(1.0f, 2.0f * sx);
+        for (std::size_t i = 0; i < view.cells.size(); ++i) {
+            const auto& cell = view.cells[i];
+            const float x = kCellW * static_cast<float>(i % kColumns);
+            const float y = kCellH * static_cast<float>(i / kColumns);
+            if (cell.used) {
+                out.AddRectFilled(at(x, y), at(x + kCellW * std::clamp(cell.value, 0.0f, 1.0f), y + kCellH),
+                                  kScreenBarColour);
+                fitted(x + kCellW / 2.0f, y + kCellH / 2.0f, kCellW * 0.88f, kCellH * 0.8f, kCellH * 0.36f,
+                       kScreenTextColour, cell.name);
+            }
+            out.AddRect(at(x, y), at(x + kCellW, y + kCellH), kScreenTextColour, 0.0f, 0, line);
+        }
+    } else {
+        constexpr auto w = static_cast<float>(app::kScreenWidth);
+        constexpr auto h = static_cast<float>(app::kScreenHeight);
+        fitted(w / 2.0f, h / 2.0f, w * 0.8f, h * 0.2f, h * 0.2f, kScreenTextColour, view.text);
+        if (!view.hint.empty())
+            fitted(w / 2.0f, h * 0.68f, w * 0.8f, h * 0.06f, h * 0.06f, kScreenHintColour, view.hint);
+    }
+    out.AddRect(origin, end, kOutlineColour, 0.0f, 0, 1.0f);
 }
 
 } // namespace totem::testapp

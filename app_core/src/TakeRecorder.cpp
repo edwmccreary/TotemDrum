@@ -27,7 +27,21 @@ bool TakeRecorder::writeControl(Song& song, Sequence& seq, int pad, std::int64_t
     return true;
 }
 
-void TakeRecorder::writeNote(Song& song, Sequence& seq, int pad, std::int64_t start, std::int64_t end, float velocity) {
+void TakeRecorder::writePitch(Track& track, std::int64_t start, float pitch) {
+    Channel& channel = *track.find(ChannelKind::Pitch);
+    if (channel.points.empty()) {
+        if (pitch == kDefaultPitch)
+            return; // an empty channel plays the pad's own pitch
+        // A pitch holds until the next point, so the notes already there get theirs first.
+        for (const Point& p : track.find(ChannelKind::Gate)->points)
+            if (p.value > 0.0f)
+                channel.set(p.tick, kDefaultPitch);
+    }
+    channel.set(start, pitch);
+}
+
+void TakeRecorder::writeNote(Song& song, Sequence& seq, int pad, std::int64_t start, std::int64_t end, float velocity,
+                             float pitch) {
     Track& track = song.laneTrack(seq, kPadInstrument, pad);
     Channel& gate = *track.find(ChannelKind::Gate);
     Channel& vel = *track.find(ChannelKind::Velocity);
@@ -39,6 +53,7 @@ void TakeRecorder::writeNote(Song& song, Sequence& seq, int pad, std::int64_t st
 
     gate.set(start, 1.0f);
     vel.set(start, velocity);
+    writePitch(track, start, pitch);
 
     // End the note, unless another note starts exactly there (that ends it anyway). Velocity
     // and pressure drop to 0 so they don't count in averages between notes.
@@ -69,7 +84,7 @@ bool TakeRecorder::apply(Song& song, const EngineEvent& e) {
 
     switch (e.type) {
     case EventType::RecordNoteOn:
-        h = Held{true, e.id, e.position, e.value, -1.0f, {}};
+        h = Held{true, e.id, e.position, e.value, e.pitch, -1.0f, {}};
         if (e.reverse)
             return false; // written on release, when we know where (in forward time) it starts
         {
@@ -77,6 +92,7 @@ bool TakeRecorder::apply(Song& song, const EngineEvent& e) {
             Track& track = song.laneTrack(*seq, kPadInstrument, pad);
             track.find(ChannelKind::Gate)->set(e.position, 1.0f);
             track.find(ChannelKind::Velocity)->set(e.position, e.value);
+            writePitch(track, e.position, e.pitch);
         }
         return true;
 
@@ -102,7 +118,7 @@ bool TakeRecorder::apply(Song& song, const EngineEvent& e) {
             for (int i = 0; i < kNumPadControls; ++i)
                 if (!isHandControl(kPadControls[i]))
                     writeControl(song, *seq, pad, start, kPadControls[i], h.controls[static_cast<std::size_t>(i)]);
-        writeNote(song, *seq, pad, start, end, h.velocity);
+        writeNote(song, *seq, pad, start, end, h.velocity, h.pitch);
         return true;
     }
 
@@ -124,6 +140,18 @@ bool TakeRecorder::apply(Song& song, const EngineEvent& e) {
         if (e.reverse && !hand)
             return false; // written on release, like the note itself
         return writeControl(song, *seq, pad, e.position, e.control, e.value);
+    }
+
+    case EventType::RecordClearPad: {
+        Track* track = seq->findTrack(kPadInstrument, pad);
+        if (track == nullptr)
+            return false;
+        bool changed = false;
+        for (Channel& c : track->channels) {
+            changed |= !c.points.empty();
+            c.points.clear();
+        }
+        return changed;
     }
 
     default: return false;

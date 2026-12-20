@@ -1,6 +1,8 @@
 #pragma once
 
 #include "totem/app/HoldDetector.h"
+#include "totem/app/PadParameters.h"
+#include "totem/app/Screen.h"
 #include "totem/app/TakeRecorder.h"
 #include "totem/app/UndoHistory.h"
 #include "totem/engine/CompiledSong.h"
@@ -26,7 +28,8 @@ namespace totem::app {
 
 enum class PadMode {
     Sequencer, // plays the recorded notes, plus whatever is played on the pad
-    FreePlay,  // plays only what is played on the pad; nothing is recorded
+    FreePlay,  // plays only what is played on the pad. Played while recording, it is recorded
+               // afresh: its notes are cleared and it goes back to Sequencer
 };
 
 // What the player is doing on one of the 8 touch pads right now.
@@ -52,6 +55,7 @@ struct TouchPadState {
     float strikeSize = 0.0f;
     float handPosition = 0.0f;   // the resting fingers...
     float handAmount = 0.0f;     // ...and how firmly they lie there, 0 = none
+    float pedal = 0.0f;          // a finger on the pedal part of the strip: 0 = none .. 1 = at the bottom
     std::chrono::steady_clock::time_point struckAt{};
 };
 
@@ -82,13 +86,53 @@ public:
     // Calculated instruments. A pad with a patch plays that instead of its sample; its recorded
     // notes stay. Edits can be heard at once, also while the instrument rings.
     const SynthPatch* padPatch(int pad) const; // nullptr = the pad plays its sample
+    // The share of the strip, from the bottom, that is a pedal (an instrument with a Pedal node), 0 = none.
+    // A finger there works the pedal; the rest of the strip plays the instrument as if it were all of it.
+    float pedalZone(int pad) const;
     bool setPadPatch(int pad, SynthPatch patch, std::string& error); // false if a link isn't allowed
     void clearPadPatch(int pad);
 
     // Pitch of a pad in semitones up or down, for samples and instruments. F3 + strip sets it.
     void setPadPitch(int pad, float semitones);
-    float padPitch(int pad) const { return padPitch_[static_cast<std::size_t>(pad)]; }
-    bool settingPitch() const { return settingPitch_; } // F3 is held
+    float padPitch(int pad) const { return padSettings(pad).tuneSemitones; }
+    bool settingPitch() const { return functionMode() == FunctionMode::Pitch; } // F3 is held
+
+    // A pad's own settings (level, pan, pitch, ...), as last set.
+    const PadSettings& padSettings(int pad) const { return padSettings_[static_cast<std::size_t>(pad)]; }
+    // Any setting of a pad (see PadParameters.h), as 0..1 over its range.
+    float parameterValue(int pad, const LevelTarget& target) const;
+    void setParameterValue(int pad, const LevelTarget& target, float normalised);
+
+    // Function modes (F2, F3, F4, F5; see Screen.h). Turning one on turns the others off.
+    FunctionMode functionMode() const;
+    FunctionMode toggledMode() const { return mode_; } // the same, but ignoring F3
+    void setFunctionMode(FunctionMode mode); // Main, PadControl, Edit or Sequence
+    ScreenView screen() const;               // what the touch display shows
+    // What the pad struck last is doing, for the main screen's picture (see InstrumentVisual).
+    const InstrumentView& instrumentView() const { return instrumentView_; }
+    bool padButtonLit(int pad) const;        // free play; in pad control and edit: what is chosen
+
+    // Pad control (F2): a pad button chooses the pad; then the 8 pads play it, each with its own
+    // value of one setting. The pitch: pads 1-8 go up the scale from the root note. Any other
+    // setting: from its lowest (pad 1) to its highest (pad 8). Played notes keep their value
+    // when recorded; the pad's own settings don't change.
+    int controlledPad() const { return controlledPad_; } // -1 = none chosen yet
+    void setControlledPad(int pad);
+    int padControlScale() const { return padControlScale_; } // index in kScales
+    void setPadControlScale(int scale);
+    int padControlRoot() const { return padControlRoot_; } // semitones from C4, see Scales.h
+    void setPadControlRoot(int semitones);
+    // What pad control plays with on a pad. Kind::None = the pitch.
+    const LevelTarget& padControlParameter(int pad) const { return levelTargets_[static_cast<std::size_t>(pad)]; }
+    void setPadControlParameter(int pad, const LevelTarget& target);
+
+    // Edit (F4): a pad button chooses the pad, then the pad buttons open its pages 1-8 (see
+    // parameterPages()). Hold F4 and press a pad button to choose another pad. On a page, where a
+    // finger touches pad N sets setting N.
+    int editPad() const { return editPad_; } // -1 = none chosen yet
+    int editPage() const { return editPage_; }
+    void selectEditPad(int pad);
+    void openEditPage(int page);
 
     // Note repeat: while on, a held pad repeats at a speed set by the finger. F1 toggles it.
     void setNoteRepeat(bool on);
@@ -147,7 +191,17 @@ private:
     void handleTouchPad(const hal::ControlEvent& event);
     void handleTouch(const hal::ControlEvent& event);
     void sendSide(int pad, float side);
-    void strikeLanded(int pad);
+    void padButton(int pad);
+    void editButton(bool down);
+    int soundPad(int pad) const; // the pad a touch pad plays now
+    int route(int pad) const;    // where what a touch pad does goes
+    void playStrike(int pad, float velocity);
+    void endStrike(int pad);
+    void releaseAllPads();
+    void editTouch(int pad);
+    // Returns the finger that struck, if it has landed already.
+    const TouchPadState::Touch* strikeLanded(int pad);
+    bool onPedal(int pad, const TouchPadState::Touch& touch) const;
     void updateFingers(int pad);
     void updateRestingFingers();
     void publishPatches();
@@ -179,9 +233,25 @@ private:
     std::array<PadInstrument, kNumPads> instruments_;
     std::vector<RetiredProgram> retiredPrograms_;
     std::chrono::steady_clock::time_point lastPatchPublish_{};
-    std::array<float, kNumPads> padPitch_{};
+    std::array<PadSettings, kNumPads> padSettings_{};
+    InstrumentView instrumentView_;
     bool noteRepeat_ = false;
-    bool settingPitch_ = false;
+    bool settingPitch_ = false; // F3 is held
+
+    FunctionMode mode_ = FunctionMode::Main; // never Pitch: that is F3 held
+    int controlledPad_ = -1;
+    int padControlScale_ = 0;
+    int padControlRoot_ = 0;
+    std::array<LevelTarget, kNumPads> levelTargets_{};
+    std::array<float, kNumPads> levelSent_{}; // kLevelControl, as last sent to each pad
+    int editPad_ = -1;
+    int editPage_ = 0;
+    bool editButtonHeld_ = false; // F4 held while in edit mode...
+    bool editButtonUsed_ = false; // ...and a pad was chosen with it, so it stays on
+    // Per touch pad: whether its strike is sounding, and on which pad (pad control plays another).
+    std::array<bool, kNumPads> sounding_{};
+    std::array<int, kNumPads> routed_{};
+    std::array<int, kNumPads> lastStriker_{}; // per pad: the touch pad that played it last
     std::vector<hal::ControlEvent> controlEvents_;
     std::array<TouchPadState, hal::kNumTouchPads> touchPads_{};
     std::uint32_t touchCount_ = 0;

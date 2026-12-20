@@ -101,6 +101,48 @@ Stereo demo(const SynthPatch& patch) {
     return out;
 }
 
+// Hi-hat: closed eighth notes, then open, half open, the pedal alone, an open note closed by the
+// pedal, and strikes from the bell to the edge.
+Stereo hiHatDemo(const SynthPatch& patch) {
+    auto program = compiled(patch);
+    SynthProgram::RenderParams p;
+    Stereo out;
+    auto hit = [&](float velocity, double seconds) {
+        program->strike(velocity);
+        play(*program, p, out, seconds);
+    };
+    auto pedal = [&](float down, double seconds) {
+        p.controls.pedal = down;
+        program->wake();
+        play(*program, p, out, seconds);
+    };
+    p.controls.position = 0.7f;
+    pedal(0.7f, 0.3);
+    for (int i = 0; i < 8; ++i)
+        hit(i % 2 == 0 ? 0.85f : 0.5f, 0.2);
+    pedal(0.0f, 0.3);
+    hit(0.8f, 1.5);
+    for (float down : {0.25f, 0.3f, 0.35f}) { // half open: sizzle
+        pedal(down, 0.2);
+        hit(0.8f, 0.8);
+    }
+    pedal(0.0f, 0.5);
+    for (int i = 0; i < 4; ++i) { // the pedal alone
+        pedal(1.0f, 0.25);
+        pedal(0.0f, 0.25);
+    }
+    hit(0.9f, 0.4); // open, then closed by the pedal
+    pedal(1.0f, 0.6);
+    pedal(0.0f, 0.3);
+    p.controls.pedal = 0.7f;
+    for (float position : {0.05f, 0.3f, 0.6f, 0.9f}) { // closed, from the bell to the edge
+        p.controls.position = position;
+        hit(0.8f, 0.4);
+    }
+    play(*program, p, out, 0.5);
+    return out;
+}
+
 void speedTest(const SynthPatch& patch) {
     constexpr int kPads = 8;
     constexpr double kSeconds = 10.0;
@@ -109,6 +151,7 @@ void speedTest(const SynthPatch& patch) {
         pads.push_back(compiled(patch));
     std::vector<float> l(kBufferFrames), r(kBufferFrames);
     SynthProgram::RenderParams p;
+    p.controls.pedal = patch.findType(NodeType::Pedal) != nullptr ? 0.7f : 0.0f; // closed: the most work
     const ScopedNoDenormals noDenormals;
     using Clock = std::chrono::steady_clock;
     double worst = 0.0;
@@ -132,11 +175,12 @@ void speedTest(const SynthPatch& patch) {
 } // namespace
 
 int main(int argc, char** argv) {
-    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba()}) {
+    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeHiHat()}) {
         speedTest(patch);
         if (argc > 1) {
             std::filesystem::create_directories(argv[1]);
-            writeWav(std::filesystem::path(argv[1]) / (patch.name + ".wav"), demo(patch));
+            const bool hiHat = patch.findType(NodeType::Pedal) != nullptr;
+            writeWav(std::filesystem::path(argv[1]) / (patch.name + ".wav"), hiHat ? hiHatDemo(patch) : demo(patch));
         }
     }
     return 0;

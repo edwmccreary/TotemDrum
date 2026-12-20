@@ -8,10 +8,10 @@ calculation itself, so they change the sound the way they would on a real drum.
 
 | Group | Nodes |
 |---|---|
-| What the player does | Strike, Finger, Resting Hand, Pressure, Side Motion |
+| What the player does | Strike, Finger, Resting Hand, Pressure, Side Motion, Pedal |
 | Moving values | Random, LFO, Envelope |
-| Things that touch | Striker, Muting Hand, Force Input |
-| Things that vibrate | Head (drum skin), Bar (marimba), Tube (air in a shell or tube), Noise |
+| Things that touch | Striker, Muting Hand, Force Input, Stop (the bottom cymbal of a hi-hat) |
+| Things that vibrate | Head (drum skin), Bar (marimba), Cymbal, Tube (air in a shell or tube), Noise, Rattle (snare wires, jingles) |
 | Sound shaping | Filter, Drive, Output |
 
 `SynthPatch.cpp` lists every node's settings, ranges and units. There are four kinds of link:
@@ -24,19 +24,33 @@ calculation itself, so they change the sound the way they would on a real drum.
 | Sound | audio | Head → Tube → Output |
 
 `canConnect()` refuses links that make no sense and says why, so an editor can show the reason. Limits per instrument:
-16 nodes, 48 links, 8 settings per node (one per touch strip), 4 things touching one Head or Bar. Links can't form a circle.
+16 nodes, 48 links, 8 settings per node (one per touch strip), 4 things touching one body. Links can't form a circle.
 
 ## How it works
 
-* **Head and Bar** are calculated as *modes*: the separate ways an object can vibrate, each with its own frequency and
-  decay. A Head has 96 (from the equations of a round membrane), a Bar 8. Where you strike decides how strongly each
-  mode is excited. `Centre` sets which point of the strip is the middle.
+* **Head, Bar and Cymbal** are calculated as *modes*: the separate ways an object can vibrate, each with its own
+  frequency and decay. A Head has 96 (from the equations of a round membrane), a Bar 8, a Cymbal 96 (a thin plate, free
+  at the edge, held at the bell: its overtones are dense and not in tune with each other). Where you strike decides how
+  strongly each mode is excited. `Centre` sets which point of the strip is the middle; on a Cymbal it is the bell, and
+  the strip runs out to the edge.
 * **Striker** is a small weight thrown at the surface. The push between the two is calculated sample by sample, so a
   harder striker or a faster strike gives a shorter contact and a brighter sound. `Edge` makes strikes harder and
   narrower away from the centre, as a hand does.
 * **Muting Hand** takes energy out of the modes that move where it lies. A finger on a spot that a mode doesn't move
   leaves that mode ringing.
 * **Tension** raises the pitch while the skin swings widely, so hard strikes start sharp and settle.
+* **Overtones** moves a Head's modes from those of a plain skin (0) to whole multiples of the pitch (1), as the loaded
+  patch of a tabla does.
+* **Rattle** buzzes as loud as the sound linked into it is above its `Gap`, so snare wires follow the skin: they stop
+  when a hand mutes it.
+* **Stop** is something the body rests on or clashes with: the bottom cymbal of a hi-hat. `Open` sets the gap to it
+  (below the touch point it presses in), and it travels there at most at `Speed`. Closing fast, the two clap together
+  (the "chick"); nearly closed, a ringing cymbal beats against it (its `Clash` output, linked to a Rattle, is the
+  sizzle); pressed, it holds the cymbal and chokes it (`Damping`). It lets go gently, so opening makes no sound.
+* **Pedal** is a finger on the lowest part of the strip (`Zone`, a third by default). An instrument with a Pedal node
+  has its strip split: `DrumMachine` sends the finger there as the pedal (0 = none or at the top of the zone, 1 = at
+  the bottom), and the rest of the strip as if it were the whole strip. A strike that lands on the pedal plays nothing
+  else; the pedal makes its own sound.
 * **Force Input** is for the electronic mallet: `Engine::process()` takes a force signal in newtons per pad.
 * A pad has one instrument that keeps ringing, and new strikes add to it.
 
@@ -44,11 +58,28 @@ calculation itself, so they change the sound the way they would on a real drum.
 strike sounds at once with the last known position. When the new position arrives within 25 ms, the modes are
 corrected to what they would have been. Only the hardness that `Edge` gave the strike can't be corrected.
 
+## Instruments
+
+| Instrument | Played like this |
+|---|---|
+| Hand drum | Centre deep, edge bright and slappy. Resting fingers mute; pressing raises the pitch a little |
+| Marimba | One note per pad; F3 + strip sets it |
+| Tabla dayan | Na: strike near the end of the strip with a finger resting halfway. Tin: strike the open skin with a finger resting. Tun: strike the middle, nothing resting |
+| Tabla bayan | Low and booming. Press the pad after striking to bend the pitch up (up to 7 semitones); a flat slap with the hand left down is Ke |
+| Snare | Stick on the top skin, wires buzzing underneath. Brighter towards the rim |
+| Hi-hat | Lowest third of the strip: the pedal. No finger: open, ringing. Finger at the top of the third: half open, sizzling. Lower: closed, a short "tsk", tighter the lower. Land quickly on it: the "chick". Above it: the stick, from the bell to the edge |
+
+These are calculated, not copied from recordings: change them by ear.
+
 ## Touch pads
 
 * The finger that lands together with a strike is the striking finger. Fingers that land without one, or were there
   before, are the resting hand (`DrumMachine::strikeLanded`).
-* Finger position and size and the resting hand are recorded with the notes, as control channels 16-19.
+* Finger position and size and the resting hand are recorded with the notes, as control channels 16-19. A note played
+  in pad control mode also records its pitch, or its value of the chosen setting as control 20 (`kLevelControl`). The
+  pedal is control 21 (`kPedalControl`); like the resting hand it stays put between notes.
+* On the hardware the strip may report a finger a few milliseconds after its strike. A strike that comes first plays
+  the hi-hat before it is known that the finger landed on the pedal; the test app sends the finger first.
 * The notes belong to the pad, so changing its sound keeps them.
 
 ## Code
@@ -58,10 +89,10 @@ corrected to what they would have been. Only the hardness that `Edge` gave the s
 | `engine/synth/SynthPatch.h` | The editable diagram, the list of nodes, the link rules |
 | `engine/synth/SynthProgram.h` | A patch made ready to play (`compilePatch`) |
 | `engine/synth/PercussionSynth.h` | The instrument on each pad. `PadRack.h` chooses between it and the sampler |
-| `engine/src/synth/ModeTable.cpp` | Vibration modes of a membrane and a bar |
-| `engine/src/synth/ModalBody.cpp` | Head and Bar |
+| `engine/src/synth/ModeTable.cpp` | Vibration modes of a membrane, a bar and a cymbal |
+| `engine/src/synth/ModalBody.cpp` | Head, Bar and Cymbal |
 | `engine/src/synth/Nodes.cpp` | All other nodes |
-| `engine/src/synth/Presets.cpp` | Hand drum and marimba |
+| `engine/src/synth/Presets.cpp` | Hand drum, marimba, tabla dayan and bayan, snare, hi-hat |
 
 An edited patch is compiled on the control thread and swapped in. It takes over the state of the old one, so edits can
 be heard while the instrument rings.
@@ -69,12 +100,13 @@ be heard while the instrument rings.
 ## Speed
 
 `totem_synth_lab` measures it, and `totem_synth_lab FOLDER` also writes demo WAV files. On the development laptop
-(i5-1135G7, release build) 8 hand drums take 3.7% of one core and 8 marimba bars 0.9%.
+(i5-1135G7, release build) 8 pads take 3.5-4.1% of one core with the hand drum, tabla or snare, 0.9% with the
+marimba, and 6.7% with closed hi-hats (the most work: the cymbals touch all the time).
 
 ## Stages
 
 1. **Done:** the engine, hand drum, marimba.
-2. Tabla (dayan and bayan as separate instruments) and snare.
+2. **Done:** tabla (dayan and bayan as separate instruments) and snare.
 3. Tambourine.
-4. Hi-hat and crash.
+4. Hi-hat: **done.** Crash: next.
 5. The node editor on the touch display.

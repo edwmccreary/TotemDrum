@@ -17,6 +17,10 @@ constexpr OutputInfo kValueOut[] = {{"Value", PortKind::Control}};
 constexpr OutputInfo kContactOut[] = {{"Contact", PortKind::Contact}};
 constexpr OutputInfo kSoundOut[] = {{"Sound", PortKind::Sound}};
 constexpr OutputInfo kHeadOut[] = {{"Sound", PortKind::Sound}, {"Air", PortKind::Sound}};
+constexpr OutputInfo kPedalOut[] = {{"Down", PortKind::Control}};
+// Clash: the force where they touch, in newtons, one block late. Linked to a Rattle it is the
+// sizzle of two cymbals beating against each other.
+constexpr OutputInfo kStopOut[] = {{"Contact", PortKind::Contact}, {"Clash", PortKind::Sound}};
 
 constexpr ParamInfo kLfoParams[] = {{"Rate", "Hz", 0.05f, 30.0f, 5.0f, kLog}};
 constexpr ParamInfo kEnvelopeParams[] = {{"Attack", "ms", 0.1f, 2000.0f, 1.0f, kLog},
@@ -34,6 +38,15 @@ constexpr ParamInfo kHandParams[] = {{"Position", "", 0.0f, 1.0f, 0.5f, kLinear}
 constexpr ParamInfo kForceParams[] = {{"Strength", "x", 0.01f, 10.0f, 1.0f, kLog},
                                       {"Position", "", 0.0f, 1.0f, 0.3f, kLinear},
                                       {"Width", "", 0.0f, 0.6f, 0.05f, kLinear}};
+constexpr ParamInfo kPedalParams[] = {{"Zone", "", 0.1f, 0.6f, 1.0f / 3.0f, kLinear}}; // share of the strip, from the bottom
+// Open: 0 = pressed firmly together, kStopTouches (0.6) = just touching, 1 = Gap apart.
+constexpr ParamInfo kStopParams[] = {{"Open", "", 0.0f, 1.0f, 1.0f, kLinear},
+                                     {"Gap", "mm", 0.1f, 20.0f, 3.0f, kLog},
+                                     {"Hardness", "", 0.0f, 1.0f, 0.8f, kLinear},
+                                     {"Damping", "", 0.0f, 1.0f, 0.4f, kLinear}, // how firmly pressing chokes the body
+                                     {"Speed", "m/s", 0.05f, 5.0f, 0.6f, kLog},  // fastest it closes or opens
+                                     {"Position", "", 0.0f, 1.0f, 1.0f, kLinear},
+                                     {"Width", "", 0.0f, 0.6f, 0.05f, kLinear}};
 constexpr ParamInfo kHeadParams[] = {{"Pitch", "Hz", 30.0f, 1200.0f, 110.0f, kLog},
                                      {"Decay", "s", 0.05f, 20.0f, 1.0f, kLog},
                                      {"High damping", "", 0.0f, 1.0f, 0.5f, kLinear},
@@ -48,6 +61,11 @@ constexpr ParamInfo kBarParams[] = {{"Pitch", "Hz", 50.0f, 4000.0f, 261.63f, kLo
                                     {"Weight", "g", 5.0f, 1000.0f, 150.0f, kLog},
                                     {"Centre", "", 0.0f, 1.0f, 0.5f, kLinear},
                                     {"Tuning", "", 0.0f, 1.0f, 1.0f, kLinear}};
+constexpr ParamInfo kCymbalParams[] = {{"Pitch", "Hz", 100.0f, 3000.0f, 400.0f, kLog},
+                                       {"Decay", "s", 0.05f, 30.0f, 4.0f, kLog},
+                                       {"High damping", "", 0.0f, 1.0f, 0.2f, kLinear},
+                                       {"Weight", "g", 20.0f, 3000.0f, 300.0f, kLog},
+                                       {"Centre", "", 0.0f, 1.0f, 0.0f, kLinear}}; // the bell
 constexpr ParamInfo kTubeParams[] = {{"Pitch", "Hz", 30.0f, 4000.0f, 80.0f, kLog},
                                      {"Decay", "s", 0.01f, 5.0f, 0.3f, kLog},
                                      {"Overtones", "", 0.0f, 1.0f, 0.2f, kLinear},
@@ -57,6 +75,10 @@ constexpr ParamInfo kNoiseParams[] = {{"Attack", "ms", 0.1f, 200.0f, 0.3f, kLog}
                                       {"Decay", "ms", 1.0f, 5000.0f, 20.0f, kLog},
                                       {"Tone", "Hz", 100.0f, 16000.0f, 3000.0f, kLog},
                                       {"Focus", "", 0.0f, 1.0f, 0.2f, kLinear}};
+constexpr ParamInfo kRattleParams[] = {{"Tone", "Hz", 500.0f, 16000.0f, 6000.0f, kLog},
+                                       {"Focus", "", 0.0f, 1.0f, 0.1f, kLinear},
+                                       {"Gap", "", 0.0f, 0.2f, 0.02f, kLinear}, // quieter than this: silent
+                                       {"Release", "ms", 2.0f, 500.0f, 40.0f, kLog}};
 constexpr ParamInfo kFilterParams[] = {{"Cutoff", "Hz", 20.0f, 18000.0f, 2000.0f, kLog},
                                        {"Resonance", "", 0.0f, 1.0f, 0.2f, kLinear},
                                        {"Shape", "", 0.0f, 1.0f, 0.0f, kLinear}}; // 0 low, 0.5 band, 1 high pass
@@ -71,16 +93,20 @@ const NodeInfo kNodes[] = {
     {"Resting Hand", {}, kRestingOut},
     {"Pressure", {}, kValueOut},
     {"Side Motion", {}, kValueOut},
+    {"Pedal", kPedalParams, kPedalOut},
     {"Random", {}, kValueOut},
     {"LFO", kLfoParams, kValueOut},
     {"Envelope", kEnvelopeParams, kValueOut, true},
     {"Striker", kStrikerParams, kContactOut, true},
     {"Muting Hand", kHandParams, kContactOut},
     {"Force Input", kForceParams, kContactOut},
+    {"Stop", kStopParams, kStopOut},
     {"Head", kHeadParams, kHeadOut, false, true, true},
     {"Bar", kBarParams, kHeadOut, false, true, true},
+    {"Cymbal", kCymbalParams, kSoundOut, false, true, false},
     {"Tube", kTubeParams, kSoundOut, false, false, true},
     {"Noise", kNoiseParams, kSoundOut, true},
+    {"Rattle", kRattleParams, kSoundOut, false, false, true},
     {"Filter", kFilterParams, kSoundOut, false, false, true},
     {"Drive", kDriveParams, kSoundOut, false, false, true},
     {"Output", kOutputParams, {}, false, false, true},
@@ -202,8 +228,9 @@ bool canConnect(const SynthPatch& patch, const PatchLink& link, std::string& err
         break;
     case PortKind::Contact:
         if (!target.contactIn)
-            return refuse(std::string(source.name) + " can only touch a Head or a Bar");
-        if (std::any_of(patch.links.begin(), patch.links.end(), [&](const PatchLink& l) { return l.from == link.from; }))
+            return refuse(std::string(source.name) + " can only touch a Head, Bar or Cymbal");
+        if (std::any_of(patch.links.begin(), patch.links.end(),
+                        [&](const PatchLink& l) { return l.from == link.from && l.fromOutput == link.fromOutput; }))
             return refuse(std::string(source.name) + " already touches something");
         if (std::count_if(patch.links.begin(), patch.links.end(), [&](const PatchLink& l) {
                 const PatchNode* n = patch.findNode(l.from);

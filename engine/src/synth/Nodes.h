@@ -62,6 +62,13 @@ public:
     std::vector<SoundLink> soundLinks;
     float triggerAmount = 0.0f; // 0 = not linked to Strike
 
+    // For drawing the instrument (see InstrumentView).
+    float normalisedSetting(int p) const noexcept; // with the links applied
+    std::uint32_t strikes = 0;    // times trigger() was called
+    float strikeVelocity = 0.0f;  // of the latest
+    float loudest = 0.0f;         // of sound output 0; kept by SynthProgram while it is watched
+    std::uint16_t hears = 0;      // where its first sound link comes from
+
 protected:
     virtual void settingsChanged(const Context&) noexcept {}
     virtual void trigger(float /*velocity*/, const Context&) noexcept {}
@@ -122,6 +129,8 @@ public:
     ModalBody(const PatchNode& node, const ModeTable& table);
     void addToucher(Toucher* t);
     float placeOf(float position) const noexcept; // on the strip -> -1..1 from edge to edge
+    float mass() const noexcept { return setting(param::body::Weight) * 0.001f; } // kg
+    void fillView(BodyView& view) const noexcept;
     void silence() noexcept override;
     void adopt(const Node& old) noexcept override;
     bool sounding() const noexcept override;
@@ -138,6 +147,11 @@ private:
         Modes gain{};         // how strongly each mode is pushed and felt at the touched spot
         Modes feel{};         // gain / angular frequency: state -> displacement
         float compliance = 0.0f;
+        // How far a push of 1 N by each earlier contact moves this one by the next sample. Two stiff
+        // contacts that each ignored the other could throw the body between them.
+        std::array<float, kMaxContacts> cross{};
+        float force = 0.0f; // this sample's push
+        bool active = false; // pushing in this block
         float position = -1.0f;
         float width = -1.0f;
         Modes step{};         // gain change per sample while moving to a new position
@@ -160,6 +174,7 @@ private:
     void updateTension(const Context& ctx) noexcept;
     void runFree(const Context& ctx) noexcept;
     void runTouched(const Context& ctx, bool soundIn) noexcept;
+    void blockSteady(const Context& ctx) noexcept;
 
     const ModeTable& table_;
     int modes_;
@@ -179,6 +194,10 @@ private:
     float bend_ = 0.0f;      // semitones the pitch is raised by the movement itself
     float pitch_ = -1.0f;    // semitones the coefficients were made for
     bool stale_ = true;
+    // Something pressing steadily (a Stop, a Force Input) holds the body bent. The way the modes are
+    // stepped turns that into a small steady offset in the sound: filtered out, below the pitch.
+    bool pressed_ = false;
+    std::array<float, 2> steadyIn_{}, steadyOut_{};
 };
 
 class Striker final : public Toucher {
@@ -235,6 +254,49 @@ protected:
 private:
     const float* force_ = nullptr;
     float strength_ = 1.0f;
+};
+
+// The bottom cymbal of a hi-hat, or anything else a body rests on or clashes with. Open sets how
+// far below the touched spot it is (the gap; below 0 it presses into the body), and it travels
+// there at most at Speed. Where the body moves into it, it pushes back like a stiff spring, so:
+//   closing fast   the two clap together: the "chick"
+//   nearly closed  a body ringing wider than the gap beats against it and sizzles
+//   pressed        it holds the body and chokes it (Damping), harder the further it presses
+// Pressed, it lets go gently, as a foot does: that makes no sound of its own.
+// Its Clash output is how suddenly the force changes (a steady press, or one changing evenly, is silent). For drawing: control[0] is
+// the gap right now in mm, control[1] how firmly it presses, 0..1.
+class Stop final : public Toucher {
+public:
+    static constexpr float kTouches = 0.6f;     // Open at which it just touches
+    static constexpr float kDeepest = 0.2e-3f;  // m it presses in at Open 0
+    static constexpr float kReach = 3e-3f;      // m: further apart, the body never reaches it
+
+    using Toucher::Toucher;
+    void silence() noexcept override;
+    void adopt(const Node& old) noexcept override;
+    bool sounding() const noexcept override { return gap_ != target_ || gap_ < 0.0f; }
+    bool touching() const noexcept override { return std::min(gap_, start_) < kReach; }
+    float push(int frame, float free, float compliance) noexcept override;
+    float dampingAmount() const noexcept override { return damping_; }
+
+protected:
+    void settingsChanged(const Context& c) noexcept override;
+    void process(const Context& c) noexcept override;
+
+private:
+    float target_ = 0.0f;  // m, where Open puts it
+    float gap_ = -1.0f;    // m, at the end of the block; < -0.5 = not placed yet
+    float start_ = 0.0f;   // at its start
+    float step_ = 0.0f;    // m per sample within the block
+    float maxStep_ = 0.0f; // m per sample at Speed
+    float stiffness_ = 0.0f;
+    float damping_ = 0.0f;
+    float lastFree_ = 0.0f;
+    std::array<float, 2> steady_{}; // N: the force smoothed, and its change smoothed
+    float smooth_ = 0.0f;  // per sample, for that
+    bool fresh_ = true; // no push since it last came into reach
+    float dt_ = 1.0f / 48000.0f;
+    std::array<float, kBlock> clash_{}; // N, while the body runs: becomes sound[0] in the next block
 };
 
 class OutputNode final : public Node {

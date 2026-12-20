@@ -1,5 +1,6 @@
 #pragma once
 
+#include "totem/engine/synth/InstrumentView.h"
 #include "totem/engine/synth/SynthPatch.h"
 
 #include <memory>
@@ -20,6 +21,8 @@ struct PadControls {
     float handAmount = 0.0f;   // 0 = nothing resting on the strip
     float pressure = 0.0f;
     float side = 0.0f; // -1 left .. 1 right
+    float pedal = 0.0f; // finger on the pedal part of the strip: 0 = none or at its top .. 1 = at the bottom
+    float level = 0.0f; // pad control mode: replaces one setting (see LevelTarget), 0 = none
 };
 
 // A SynthPatch made ready to play. Created and destroyed on the control thread; everything else
@@ -39,6 +42,8 @@ public:
 
     // A strike, sounding from the next sample rendered.
     void strike(float velocity) noexcept;
+    // Starts rendering without a strike: something moved that may make a sound (the pedal).
+    void wake() noexcept;
 
     struct RenderParams {
         PadControls controls;
@@ -46,11 +51,20 @@ public:
         float gain = 1.0f;
         float pan = 0.0f;
         const float* force = nullptr; // newtons per sample for Force Input nodes, or nullptr
+        // One node setting played with a value of its own (normalised 0..1), instead of the edited one.
+        std::uint16_t overrideNode = 0;
+        int overrideParam = -1; // -1 = none
+        float overrideValue = 0.0f;
     };
     // Adds to outL/outR.
     void render(const RenderParams& params, float* outL, float* outR, int numFrames) noexcept;
 
     bool active() const noexcept { return active_; }
+
+    // For drawing: while watched, render() keeps how loud each node gets, and fillView() describes
+    // the nodes and bodies.
+    void watch(bool watched) noexcept { watched_ = watched; }
+    void fillView(InstrumentView& view) noexcept;
     void fadeOut(int samples) noexcept;
     void silence() noexcept;
 
@@ -62,6 +76,7 @@ private:
     bool hasForceInput_ = false;
     double sampleRate_ = 48000.0;
     bool active_ = false;
+    bool watched_ = false;
     bool struck_ = false;
     float velocity_ = 0.0f;
     int quietSamples_ = 0;

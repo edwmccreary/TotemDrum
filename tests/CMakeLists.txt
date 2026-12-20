@@ -2,6 +2,7 @@ add_executable(totem_tests
     test_main.cpp
     test_clock.cpp
     test_engine.cpp
+    test_instrument_view.cpp
     test_pad_playing.cpp
     test_recording.cpp
     test_sample_bank.cpp

@@ -1,7 +1,11 @@
 #include "InstrumentPanel.h"
 
+#include "totem/app/PadParameters.h"
+#include "totem/app/Scales.h"
+
 #include <imgui.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -30,9 +34,60 @@ bool settingSlider(const ParamInfo& info, float& normalised) {
     return true;
 }
 
+// Pad control mode (F2): the scale and root note, and which setting the pads play with.
+void drawPadControl(app::DrumMachine& machine) {
+    ImGui::SeparatorText("Pad control (F2)");
+    const float width = ImGui::GetFontSize() * 10.0f;
+    ImGui::SetNextItemWidth(width);
+    if (ImGui::BeginCombo("Scale", app::kScales[machine.padControlScale()].name)) {
+        for (int i = 0; i < app::kNumScales; ++i)
+            if (ImGui::Selectable(app::kScales[i].name, i == machine.padControlScale()))
+                machine.setPadControlScale(i);
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(width * 0.6f);
+    if (ImGui::BeginCombo("Root note", app::noteName(machine.padControlRoot()).c_str())) {
+        for (int root = app::kLowestRoot; root <= app::kHighestRoot; ++root)
+            if (ImGui::Selectable(app::noteName(root).c_str(), root == machine.padControlRoot()))
+                machine.setPadControlRoot(root);
+        ImGui::EndCombo();
+    }
+
+    const int pad = machine.controlledPad();
+    if (pad < 0) {
+        ImGui::TextDisabled("Setting: choose a pad first (F2, then a pad button)");
+        return;
+    }
+    auto oneLine = [](std::string name) {
+        std::replace(name.begin(), name.end(), '\n', ' ');
+        return name;
+    };
+    const LevelTarget& current = machine.padControlParameter(pad);
+    const auto parameters = app::allParameters(machine.padPatch(pad));
+    std::string currentName = "Pitch";
+    for (const auto& p : parameters)
+        if (p.target == current)
+            currentName = oneLine(p.name);
+    char label[32];
+    std::snprintf(label, sizeof(label), "Setting of pad %d", pad + 1);
+    ImGui::SetNextItemWidth(width);
+    if (ImGui::BeginCombo(label, currentName.c_str())) {
+        if (ImGui::Selectable("Pitch", current.kind == LevelTarget::Kind::None))
+            machine.setPadControlParameter(pad, {});
+        for (const auto& p : parameters)
+            if (!(p.target.kind == LevelTarget::Kind::Pad && p.target.padParam == PadParam::Tune) &&
+                ImGui::Selectable(oneLine(p.name).c_str(), p.target == current))
+                machine.setPadControlParameter(pad, p.target);
+        ImGui::EndCombo();
+    }
+}
+
 } // namespace
 
 void InstrumentPanel::draw(app::DrumMachine& machine) {
+    drawPadControl(machine);
+
     ImGui::SeparatorText("Pad sounds");
     if (ImGui::Button("All samples"))
         for (int i = 0; i < kNumPads; ++i) {
@@ -47,6 +102,20 @@ void InstrumentPanel::draw(app::DrumMachine& machine) {
     if (ImGui::Button("All marimba (C major)"))
         for (int i = 0; i < kNumPads; ++i)
             useInstrument(machine, i, makeMarimba(), kMajorScale[i]);
+    ImGui::SameLine();
+    if (ImGui::Button("Tabla + snare")) { // pads 1-2 bayan, 3-6 dayan, 7-8 snare
+        for (int i = 0; i < 2; ++i)
+            useInstrument(machine, i, makeTablaBayan(), 0.0f);
+        for (int i = 2; i < 6; ++i)
+            useInstrument(machine, i, makeTablaDayan(), 0.0f);
+        useInstrument(machine, 6, makeSnare(), 0.0f);
+        useInstrument(machine, 7, makeSnare(), -3.0f);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Hi-hats on 7-8")) { // the lowest third of the strip is the pedal
+        useInstrument(machine, 6, makeHiHat(), 0.0f);
+        useInstrument(machine, 7, makeHiHat(), 2.0f);
+    }
 
     for (int i = 0; i < kNumPads; ++i) {
         char label[8];
@@ -71,6 +140,14 @@ void InstrumentPanel::draw(app::DrumMachine& machine) {
             useInstrument(machine, pad_, makeHandDrum(), 0.0f);
         if (ImGui::Selectable("Marimba"))
             useInstrument(machine, pad_, makeMarimba(), kMajorScale[pad_]);
+        if (ImGui::Selectable("Tabla Dayan"))
+            useInstrument(machine, pad_, makeTablaDayan(), 0.0f);
+        if (ImGui::Selectable("Tabla Bayan"))
+            useInstrument(machine, pad_, makeTablaBayan(), 0.0f);
+        if (ImGui::Selectable("Snare"))
+            useInstrument(machine, pad_, makeSnare(), 0.0f);
+        if (ImGui::Selectable("Hi-Hat"))
+            useInstrument(machine, pad_, makeHiHat(), 0.0f);
         ImGui::EndCombo();
     }
     float pitch = machine.padPitch(pad_);

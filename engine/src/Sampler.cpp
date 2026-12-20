@@ -33,6 +33,9 @@ bool Sampler::noteOn(int pad, float pitch, float velocity, NoteSource source) no
     params.source = source;
     params.velocity = velocity;
     params.settings = p.settings;
+    if (const float level = p.level[static_cast<std::size_t>(source)];
+        level > 0.0f && p.levelTarget.kind == LevelTarget::Kind::Pad)
+        applyPadParam(params.settings, p.levelTarget.padParam, padParamRange(p.levelTarget.padParam).toValue(level));
     params.outputSampleRate = sampleRate_;
     params.order = ++voiceOrder_;
     Voice& voice = allocateVoice();
@@ -98,6 +101,8 @@ void Sampler::setValue(int pad, ChannelKind kind, int control, float value, Note
     case ChannelKind::Control:
         if (control == kReleaseTimeControl)
             setReleaseTime(pad, value, source);
+        else if (control == kLevelControl)
+            pads_[pad].level[static_cast<std::size_t>(source)] = std::clamp(value, 0.0f, 1.0f);
         break;
     default: break; // TODO: pitch wheel, and other control changes (e.g. mapped to pad parameters)
     }
@@ -139,6 +144,11 @@ void Sampler::assignSample(int pad, const Sample* sample) noexcept {
 void Sampler::setPadParam(int pad, PadParam param, float value) noexcept {
     if (valid(pad))
         applyPadParam(pads_[pad].settings, param, value);
+}
+
+void Sampler::setLevelTarget(int pad, const LevelTarget& target) noexcept {
+    if (valid(pad))
+        pads_[pad].levelTarget = target;
 }
 
 Voice& Sampler::allocateVoice() noexcept {

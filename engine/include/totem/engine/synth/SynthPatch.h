@@ -15,7 +15,7 @@ namespace totem {
 // What can be linked to what:
 //   Trigger  a strike sets something off        (Strike -> Striker, Noise, Envelope)
 //   Control  a changing value moves a setting   (Finger position -> any setting of any node)
-//   Contact  something touches something        (Striker, Muting Hand, Force Input -> Head, Bar)
+//   Contact  something touches something        (Striker, Muting Hand, Force Input, Stop -> Head, Bar, Cymbal)
 //   Sound    audio                              (Head -> Tube -> Output)
 // Links may not form a circle.
 
@@ -32,6 +32,7 @@ enum class NodeType : std::uint8_t {
     RestingHand, // the other fingers lying on the strip
     Pressure,
     Side, // side to side motion
+    Pedal, // a finger on the lowest part of the strip, as a hi-hat pedal (see DrumMachine)
     // Moving values
     Random, // a new value at every strike
     Lfo,
@@ -40,11 +41,14 @@ enum class NodeType : std::uint8_t {
     Striker,    // a hand, stick or mallet thrown at a Head or Bar
     MutingHand, // a hand that dampens it
     ForceInput, // a measured force, e.g. from an electronic mallet
+    Stop,       // something the body rests on or clashes with: the bottom cymbal of a hi-hat
     // Things that vibrate or make noise
     Head, // drum skin
     Bar,  // marimba bar
+    Cymbal,
     Tube, // air in a tube, drum shell or cavity
     Noise,
+    Rattle, // buzzes while the sound it hears is loud enough: snare wires, jingles
     // Sound shaping
     Filter,
     Drive,
@@ -130,9 +134,12 @@ namespace envelope { enum { Attack, Decay }; }
 namespace striker { enum { Hardness, Weight, Position, Width, Damping, Speed, Edge }; }
 namespace hand { enum { Position, Amount, Width }; }
 namespace force { enum { Strength, Position, Width }; }
-namespace body { enum { Pitch, Decay, HighDamping, Weight, Centre, Overtones, Tension, Glide }; } // Head and Bar
+namespace stop { enum { Open, Gap, Hardness, Damping, Speed, Position, Width }; }
+namespace pedal { enum { Zone }; }
+namespace body { enum { Pitch, Decay, HighDamping, Weight, Centre, Overtones, Tension, Glide }; } // Head, Bar, Cymbal
 namespace tube { enum { Pitch, Decay, Overtones, Shape, FollowPitch }; }
 namespace noise { enum { Attack, Decay, Tone, Focus }; }
+namespace rattle { enum { Tone, Focus, Gap, Release }; }
 namespace filter { enum { Cutoff, Resonance, Shape }; }
 namespace drive { enum { Amount }; }
 namespace output { enum { Level, Pan }; }
@@ -140,6 +147,10 @@ namespace output { enum { Level, Pan }; }
 
 // --- Ready-made instruments ---
 SynthPatch makeHandDrum();
+SynthPatch makeTablaDayan(); // the small, right-hand tabla: harmonic overtones
+SynthPatch makeTablaBayan(); // the large, left-hand tabla: press the pad to bend the pitch up
+SynthPatch makeSnare();
 SynthPatch makeMarimba(); // pad pitch 0 = C4
+SynthPatch makeHiHat();   // the lowest third of the strip is the pedal
 
 } // namespace totem

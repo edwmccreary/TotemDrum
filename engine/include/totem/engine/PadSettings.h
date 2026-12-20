@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace totem {
@@ -32,6 +33,53 @@ struct PadSettings {
     float pressureToGain = 0.0f;
     int chokeGroup = 0;
     PlayMode playMode = PlayMode::Gate;
+};
+
+// The range a pad setting is edited in, e.g. on the touch display. Tune is in whole semitones.
+struct PadParamRange {
+    float min = 0.0f;
+    float max = 1.0f;
+    bool logarithmic = false;
+
+    float toValue(float normalised) const noexcept {
+        normalised = std::clamp(normalised, 0.0f, 1.0f);
+        if (logarithmic)
+            return min * std::pow(max / min, normalised);
+        return min + (max - min) * normalised;
+    }
+    float toNormalised(float value) const noexcept {
+        if (logarithmic)
+            return std::clamp(std::log(std::max(value, min) / min) / std::log(max / min), 0.0f, 1.0f);
+        return std::clamp((value - min) / (max - min), 0.0f, 1.0f);
+    }
+};
+
+constexpr PadParamRange padParamRange(PadParam param) noexcept {
+    switch (param) {
+    case PadParam::Gain: return {0.0f, 2.0f};
+    case PadParam::Pan: return {-1.0f, 1.0f};
+    case PadParam::Tune: return {-24.0f, 24.0f};
+    case PadParam::Attack: return {1.0f, 2000.0f, true};
+    case PadParam::Release: return {10.0f, 5000.0f, true};
+    case PadParam::VelocitySensitivity: return {0.0f, 1.0f};
+    case PadParam::PressureToGain: return {0.0f, 1.0f};
+    case PadParam::ChokeGroup: return {0.0f, 15.0f};
+    case PadParam::PlayMode: return {0.0f, 1.0f};
+    }
+    return {};
+}
+
+// The setting that pad control mode (F2) plays with when it isn't the pitch: a pad setting, or
+// a setting of a node of the pad's calculated instrument. Each note carries its own value of it
+// in kLevelControl.
+struct LevelTarget {
+    enum class Kind : std::uint8_t { None, Pad, Node };
+    Kind kind = Kind::None;
+    PadParam padParam = PadParam::Gain; // Kind::Pad
+    std::uint16_t node = 0;             // Kind::Node: node id
+    std::uint8_t param = 0;             //            and its setting
+
+    bool operator==(const LevelTarget&) const = default;
 };
 
 inline void applyPadParam(PadSettings& s, PadParam param, float v) noexcept {

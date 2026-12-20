@@ -40,12 +40,16 @@ public:
     // Stops every voice still reading the old sample, so the audio thread no longer refers to it.
     void assignSample(int pad, const Sample* sample) noexcept;
     void setPadParam(int pad, PadParam param, float value) noexcept;
+    // What Control kLevelControl changes when a note starts (only pad settings, for samples).
+    void setLevelTarget(int pad, const LevelTarget& target) noexcept;
 
 private:
     struct Pad {
         const Sample* sample = nullptr;
         PadSettings settings;
         std::array<float, 2> releaseTime{0.5f, 0.5f}; // per NoteSource
+        LevelTarget levelTarget;
+        std::array<float, 2> level{}; // per NoteSource, 0 = not set
     };
 
     static bool valid(int pad) noexcept { return pad >= 0 && pad < kNumPads; }

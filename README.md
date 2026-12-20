@@ -58,13 +58,47 @@ The **Hardware** window represents the front panel and is played with the mouse:
 | Drag up/down                 | Slide the finger. With note repeat on: 1/8 (bottom), 1/16 (middle), 1/32 (top) |
 | Right-click a touch pad      | Leave a resting finger there, or take it away                |
 | Drag left/right              | Left dampens the sound, right lets it ring out               |
-| Click a pad button (1-8)     | Switch the pad above between sequencer mode and free play    |
-| F1                           | Note repeat on/off                                           |
-| F3, held + touch strip       | Set that pad's pitch (right-click F3 to keep it held)        |
-| F2, F4, F5                   | Nothing yet                                                  |
+| Click a pad button (1-8)     | Switch the pad above between sequencer mode and free play (lit = free play). In pad control and edit mode: choose a pad or page |
+| F1 (or Numpad 1)             | Note repeat on/off                                           |
+| F2 (or Numpad 2)             | Pad control mode on/off                                      |
+| F3 (or Numpad 3), held + strip | Set that pad's pitch (right-click F3 to keep it held)      |
+| F4 (or Numpad 4)             | Edit mode on/off                                             |
+| F5 (or Numpad 5)             | Sequence mode on/off (to be designed)                        |
 
-The **Test App** window has two tabs. *Sounds* chooses a sample, hand drum or marimba for each pad, with sliders for
-the instrument's settings and links. *Status* shows what the drum machine receives.
+**Function modes.** F2, F4 and F5 turn each other off. The touch display shows the mode.
+
+* **Main (no mode on):** the display shows a live picture of the pad struck last, seen from above. The drum head or
+  marimba bar is coloured by how each point moves, in slow motion: warm colours (red to yellow) moving up, cool ones
+  (violet to cyan) moving down, brighter the faster, black where it is still. The ring around the outside drains as
+  the sound dies away. Each strike shows the striker where it lands: its shape and colour show the hardness (round and
+  orange = soft, pointed and blue-white = hard), its size the weight, its footprint the width, its trail the speed;
+  it bounces off when its damping is low and sinks in, blurred, when it is high, and tilts towards the rim with Edge.
+  Resting fingers are soft lavender shapes, pressure a magenta glow, side motion shifts the whole drum. The shell or
+  resonator glows with its own sound, snare wires shimmer, noise throws sparks, and Filter, Drive and Output are cards
+  on the right. A hi-hat shows its bottom cymbal peeking out as far as the cymbals are apart, a lavender rim when they
+  are pressed together and sparks when they clash; on the right it is drawn from the side, opening and closing, with
+  its pedal and a gauge of the pedal part of the strip. A sample pad shows its touch strip as a box: fingers, pressure
+  as colour, side motion as movement.
+  Full description: `app_core/include/totem/app/InstrumentVisual.h`.
+
+* **Pad control (F2):** press a pad button to choose a pad. All 8 touch pads then play that pad, each with its own
+  value of one setting. By default it's the pitch: pads 1-8 go up the scale from the root note (both chosen in the
+  Test App window). Other settings go from lowest (pad 1) to highest (pad 8). Recorded notes keep their value. The
+  pad's own settings don't change, so it sounds as before once F2 is off.
+* **Edit (F4):** press a pad button to choose a pad, then the pad buttons open its pages 1-8. Each page has up to 8
+  settings in a 2 x 4 grid, one per touch pad (pads 1-4 on top). Where your finger touches a strip sets the value: the
+  bottom end is the lowest, the top end the highest. Hold F4 and press a pad button to choose another pad.
+
+**Free play and recording.** Hitting a pad that is in free play while recording clears what was recorded on it and
+records it afresh; the pad switches back to sequencer mode.
+
+The **Test App** window has two tabs. *Sounds* sets the scale and root note for pad control, and chooses a sample or an
+instrument (hand drum, marimba, tabla dayan and bayan, snare, hi-hat) for each pad, with sliders for its settings and
+links. **Hi-hat:** the lowest third of its strip (shaded on the panel) is the pedal: no finger there is open, a finger
+at the top of the third lets the cymbals just touch (half open, they sizzle), lower presses them shut, and landing
+quickly on it makes the "chick". The rest of the strip is the cymbal, from the bell to the edge. With the keyboard the
+bottom key holds the pedal shut while the middle and top keys play.
+*Status* shows what the drum machine receives.
 Use the Release build for playing: Debug is several times slower.
 
 The keyboard and mouse wheel simulate the hardware buttons and jog wheel
@@ -76,7 +110,9 @@ The keyboard and mouse wheel simulate the hardware buttons and jog wheel
 | Left Alt     | Pause            | Pause / resume from the same position; hold 1 s to stop all sounds      |
 | Right Ctrl   | Record           | Recording on/off: immediate while playing, armed while stopped          |
 | Right Alt    | Undo             | Undo everything recorded since the playhead last started/resumed (8 levels) |
-| F1 - F5      | Function buttons | See above                                                               |
+| Q A Z, W S X, E D C, R F V, T G B, Y H N, U J M, I K , | Touch pads 1-8 | One finger each at the top, middle or bottom of the strip, like a click there. Hold for pressure. Combine keys and the mouse for several fingers at once |
+| 1 - 8        | Pad buttons 1-8  | Sequencer / free play; in pad control and edit: choose a pad or page    |
+| Numpad 1 - 5 | F1 - F5          | See above                                                               |
 | Mouse wheel  | Jog wheel        | Change the current value by 1 per notch, Shift = 10 (tempo for now)     |
 
 Stopping or pausing turns recording off. Sounds that are already playing keep ringing when the playhead stops.

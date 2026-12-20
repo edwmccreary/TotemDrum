@@ -10,6 +10,7 @@
 #include "totem/engine/Sequencer.h"
 #include "totem/engine/SpscQueue.h"
 #include "totem/engine/Transport.h"
+#include "totem/engine/TripleBuffer.h"
 #include "totem/engine/Voice.h"
 
 #include <array>
@@ -88,6 +89,11 @@ public:
     double songPosition() const noexcept { return songPositionOut_.load(std::memory_order_relaxed); }
     int beatsPerBar() const noexcept { return beatsPerBar_; }
 
+    // What the pad struck last is doing, for drawing it: true and a copy in `out` if there is a
+    // newer picture than last time. Updated every kViewSeconds. One reader thread.
+    static constexpr double kViewSeconds = 0.004;
+    bool readInstrumentView(InstrumentView& out) noexcept { return view_.read(out); }
+
     // Incremented after each process() call; used to free samples safely (see SampleBank).
     std::uint64_t blocksProcessed() const noexcept { return blocksProcessed_.load(std::memory_order_acquire); }
 
@@ -95,7 +101,7 @@ private:
     void buildMetronomeClicks();
     void drainCommands() noexcept;
     void handleCommand(const Command& c) noexcept;
-    void liveNoteOn(int pad, float velocity) noexcept;
+    void liveNoteOn(int pad, float velocity, float pitch) noexcept;
     void liveNoteOff(int pad) noexcept;
     void livePressure(int pad, float pressure) noexcept;
     void liveControl(int pad, int control, float value) noexcept;
@@ -109,8 +115,10 @@ private:
     void renderVoices(float* outL, float* outR, int numFrames) noexcept;
     void limit(float* outL, float* outR, int numFrames) noexcept;
     void onTick() noexcept;
+    void watchPad(int pad, float velocity) noexcept; // a strike: the picture shows this pad now
+    void publishView(int numFrames) noexcept;
     void postEvent(EventType type, int pad = 0, float value = 0.0f, std::int64_t position = 0) noexcept;
-    bool postRecordEvent(EventType type, int pad, float value, int control = 0) noexcept;
+    bool postRecordEvent(EventType type, int pad, float value, int control = 0, float pitch = kDefaultPitch) noexcept;
     void closeRecordedNotes() noexcept;
     void closeRecordedHands() noexcept;
     double currentSongPosition() const noexcept;
@@ -151,6 +159,7 @@ private:
         bool held = false;
         bool freePlay = false;
         float velocity = 0.0f;
+        float pitch = kDefaultPitch; // of the note being played
         float pressure = 0.0f;
         std::array<float, kNumPadControls> controls{0.5f}; // in the order of kPadControls
         int repeatTicks = 0;   // 0 = no repeats
@@ -170,6 +179,12 @@ private:
 
     std::array<SpscQueue<Command, kCommandQueueSize>, static_cast<std::size_t>(CommandSource::Count)> commands_;
     SpscQueue<EngineEvent, kEventQueueSize> events_;
+
+    TripleBuffer<InstrumentView> view_;
+    int viewPad_ = -1;
+    std::uint32_t viewHits_ = 0;
+    float viewVelocity_ = 0.0f;
+    int viewFrames_ = 0; // since the last picture
 
     std::atomic<std::uint64_t> blocksProcessed_{0};
     std::atomic<int> activeVoices_{0};
