@@ -49,7 +49,7 @@ calculation itself, so they change the sound the way they would on a real drum.
   quieter, since a thin plate's low modes hardly radiate: they hold the energy and feed the high ones. The high modes
   ring too long and too narrowly to blend the noise, so it would come out as tones; two ways to widen them:
   `Wash decay` limits how long they ring (heard louder the sooner they die), `Wander` makes their pitches drift a
-  little. The *Hi-Hat* uses Cascade and Wander; *Hi-Hat B (Cascade)* uses Wash decay instead of Wander. (An earlier `Coupling`,
+  little. The *Hi-Hat* uses Cascade and Wash decay. (An earlier `Coupling`,
   a cheap von Kármán plate, is in the git history: it gathered the energy into single modes instead of spreading it.) `totem_synth_lab FILE.wav hihat SETTING VALUE ...` renders the hi-hat demo
   with other cymbal settings.
 * **Stop** is something the body rests on or clashes with: the bottom cymbal of a hi-hat. `Open` sets the gap to it

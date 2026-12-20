@@ -188,7 +188,7 @@ int main(int argc, char** argv) {
         std::printf("wrote %s\n", argv[1]);
         return 0;
     }
-    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeHiHat(), makeHiHatCascade()}) {
+    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeHiHat()}) {
         speedTest(patch);
         if (argc > 1) {
             std::filesystem::create_directories(argv[1]);

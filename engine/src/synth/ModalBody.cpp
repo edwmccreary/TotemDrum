@@ -26,6 +26,7 @@ constexpr float kCascadeEnergy = 0.005f;   // (m/s)^2, summed over the low modes
 constexpr double kRestHz = 20.0;           // how quickly the place a low mode is held at is followed
 constexpr float kNoWashLimit = 999.0f;     // ms: Wash decay at its top leaves the high modes alone
 constexpr float kLowModeSound = 0.1f;      // with Cascade: how loud the low modes are heard
+constexpr float kWashLevel = 0.25f;        // with a Wash decay: the whole cymbal, so it is no louder
 // Wander: at full Wander the high modes' pitches drift by kMaxWander of themselves (rms), about
 // kWanderHz times a second, each following one of kWanderVoices noises.
 constexpr float kMaxWander = 0.03f;
@@ -264,6 +265,11 @@ void ModalBody::updateNonlinear(const Context& ctx) noexcept {
     if (cascadeAmount > 0.0f)
         for (int k = 0; k < lowModes_; ++k)
             washBoost_[at(k)] = kLowModeSound;
+    // Quick high modes radiate a lot: without this a Wash decay would make the cymbal about four
+    // times louder than the other instruments at the same Output level.
+    if (wash < kNoWashLimit)
+        for (int k = 0; k < modes_; ++k)
+            washBoost_[at(k)] *= kWashLevel;
     // The noise pushes the high modes as something chattering at the edge would.
     table_.shapesAt(1.0f, noiseGain_.data());
     float total = 0.0f;

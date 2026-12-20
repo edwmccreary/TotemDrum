@@ -143,7 +143,8 @@ namespace body { enum { Pitch, Decay, HighDamping, Weight, Centre, Overtones, Te
 //             pitch, and the noise in them blends instead of ringing as tones
 //   Wash decay  the longest the modes above the cascade's split ring, so the noise in them blends
 //               into smooth noise instead of ringing as tones (1000 ms: no limit). They are heard
-//               louder the sooner they die
+//               louder the sooner they die (and the whole cymbal quieter, to stay as loud as
+//               other instruments)
 // With Cascade on, the low modes only hold the energy, and are heard much quieter.
 namespace cymbal { enum { Cascade = param::body::Centre + 1, Wander, WashDecay }; }
 namespace tube { enum { Pitch, Decay, Overtones, Shape, FollowPitch }; }
@@ -161,6 +162,5 @@ SynthPatch makeTablaBayan(); // the large, left-hand tabla: press the pad to ben
 SynthPatch makeSnare();
 SynthPatch makeMarimba(); // pad pitch 0 = C4
 SynthPatch makeHiHat();   // the lowest third of the strip is the pedal
-SynthPatch makeHiHatCascade(); // the hi-hat, drier: Wash decay instead of Wander
 
 } // namespace totem

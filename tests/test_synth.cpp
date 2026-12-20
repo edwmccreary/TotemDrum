@@ -453,7 +453,7 @@ TEST_CASE("Hi-hat: open rings, closed is a short tick, and half open sizzles") {
 
 TEST_CASE("Hi-hat: closed falls silent, in every variant") {
     // Pressed together, the cymbal is held bent: that is not ringing, and must not keep making noise.
-    for (const SynthPatch& patch : {makeHiHat(), makeHiHatCascade()})
+    for (const SynthPatch& patch : {makeHiHat()})
         for (float pedal : {0.7f, 1.0f}) {
             Player open(patch);
             open.params.controls.position = 0.7f;
@@ -510,7 +510,7 @@ TEST_CASE("Any settings stay stable") {
     for (double rate : {44100.0, 48000.0, 96000.0})
         for (int round = 0; round < 60; ++round) {
             const bool alone = round % 3 == 0; // without a tube, which can go on collecting sound
-            const SynthPatch presets[] = {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeHiHat(), makeHiHatCascade()};
+            const SynthPatch presets[] = {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeHiHat()};
             SynthPatch patch = alone ? Plain(std::array{NodeType::Head, NodeType::Bar, NodeType::Cymbal}[static_cast<std::size_t>(round / 3 % 3)]).patch
                                      : presets[static_cast<std::size_t>(round) % std::size(presets)];
             for (PatchNode& n : patch.nodes)
@@ -614,7 +614,7 @@ TEST_CASE("Force input: a measured push plays the drum") {
 }
 
 TEST_CASE("Preset loudness") {
-    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeHiHat(), makeHiHatCascade()})
+    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeHiHat()})
         for (float position : {0.1f, 0.3f, 0.5f}) {
             Player player(patch);
             player.params.controls.position = position;

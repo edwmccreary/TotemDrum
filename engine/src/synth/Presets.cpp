@@ -257,7 +257,7 @@ SynthPatch makeSnare() {
 //   pedal down   the cymbals clap together: the "chick", as loud as the pedal is quick
 // Strikes run from the bell (the bottom of the hat's part of the strip) to the edge (the top).
 // So it is not a bell: the low modes leak their energy into the high ones as noise (Cascade), and
-// the high modes' pitches drift (Wander), so that noise blends instead of ringing as tones.
+// the high modes die quickly (Wash decay), so that noise blends instead of ringing as tones.
 SynthPatch makeHiHat() {
     Builder b;
     b.patch.name = "Hi-Hat";
@@ -289,7 +289,7 @@ SynthPatch makeHiHat() {
     p.set(top, param::body::Weight, 250.0f);
     p.set(top, param::body::Centre, 0.0f);
     p.set(top, param::cymbal::Cascade, 0.22f); // over the whole tail
-    p.set(top, param::cymbal::Wander, 1.0f);   // the high modes drift ~3%
+    p.set(top, param::cymbal::WashDecay, 20.0f);
     p.set(bottom, param::stop::Gap, 3.0f);
     p.set(bottom, param::stop::Hardness, 0.8f);
     p.set(bottom, param::stop::Damping, 0.35f);
@@ -303,7 +303,7 @@ SynthPatch makeHiHat() {
     p.set(sizzle, param::rattle::Focus, 0.2f);
     p.set(sizzle, param::rattle::Gap, 0.0f);
     p.set(sizzle, param::rattle::Release, 6.0f);
-    p.set(output, param::output::Level, 0.0f); // the low modes are quiet
+    p.set(output, param::output::Level, 0.0f);
 
     b.link(strike, 0, stick);
     b.link(finger, 0, stick, param::striker::Position);
@@ -318,19 +318,7 @@ SynthPatch makeHiHat() {
     b.link(top, 0, wash);
     b.link(bottom, 1, sizzle);
     b.link(wash, 0, output, 0, 1.0f);
-    b.link(sizzle, 0, output, 0, 0.03f); // the clash is in newtons
-    return p;
-}
-
-// The hi-hat with its noise blended the other way: the high modes die quickly (Wash decay) instead
-// of drifting. Shorter and drier.
-SynthPatch makeHiHatCascade() {
-    SynthPatch p = makeHiHat();
-    p.name = "Hi-Hat B (Cascade)";
-    const auto* top = p.findType(NodeType::Cymbal);
-    p.set(top->id, param::cymbal::Wander, 0.0f);
-    p.set(top->id, param::cymbal::WashDecay, 20.0f);
-    p.set(p.findType(NodeType::Output)->id, param::output::Level, -12.0f); // the quick high modes are loud
+    b.link(sizzle, 0, output, 0, 0.0075f); // the clash is in newtons; as quiet as the cymbal is made
     return p;
 }
 

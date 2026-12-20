@@ -264,7 +264,7 @@ TEST_CASE("Hi-hat: the view tells how far apart the cymbals are, and the screen 
 }
 
 TEST_CASE("Main screen draws every instrument, a sample pad and no pad at all") {
-    for (const SynthPatch& patch : {makeHandDrum(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeMarimba(), makeHiHat(), makeHiHatCascade()}) {
+    for (const SynthPatch& patch : {makeHandDrum(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeMarimba(), makeHiHat()}) {
         INFO(patch.name);
         auto program = compiled(patch);
         program->watch(true);
