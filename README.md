@@ -77,7 +77,9 @@ The **Hardware** window represents the front panel and is played with the mouse:
   resonator glows with its own sound, snare wires shimmer, noise throws sparks, and Filter, Drive and Output are cards
   on the right. A hi-hat shows its bottom cymbal peeking out as far as the cymbals are apart, a lavender rim when they
   are pressed together and sparks when they clash; on the right it is drawn from the side, opening and closing, with
-  its pedal and a gauge of the pedal part of the strip. A sample pad shows its touch strip as a box: fingers, pressure
+  its pedal and a gauge of the pedal part of the strip. A kick is also drawn from the side: the pedal swinging the
+  beater in (held against the head while it is buried), both heads bending, the air inside glowing, the port and the
+  pillow on the rock kick. A sample pad shows its touch strip as a box: fingers, pressure
   as colour, side motion as movement.
   Full description: `app_core/include/totem/app/InstrumentVisual.h`.
 
@@ -93,7 +95,7 @@ The **Hardware** window represents the front panel and is played with the mouse:
 records it afresh; the pad switches back to sequencer mode.
 
 The **Test App** window has two tabs. *Sounds* sets the scale and root note for pad control, and chooses a sample or an
-instrument (hand drum, marimba, tabla dayan and bayan, snare, hi-hat) for each pad, with sliders for its settings and
+instrument (hand drum, marimba, tabla dayan and bayan, rock and jazz kicks, snare, hi-hat) for each pad, with sliders for its settings and
 links. **Hi-hat:** the lowest third of its strip (shaded on the panel) is the pedal: no finger there is open, a finger
 at the top of the third lets the cymbals just touch (half open, they sizzle), lower presses them shut, and landing
 quickly on it makes the "chick". The rest of the strip is the cymbal, from the bell to the edge. With the keyboard the

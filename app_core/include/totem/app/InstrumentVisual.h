@@ -38,6 +38,12 @@ struct TouchPadState;
 //                  pressed together, the rim glows lavender; clashing, the rim sparkles. On the
 //                  right, the hi-hat from the side: the gap opening and closing, the pedal and the
 //                  finger on it, and a gauge of the pedal part of the strip.
+//   Two heads      (a kick: the second Head hears the first) on the right, the drum from the side:
+//                  the pedal swinging the beater into the batter head where the strip says and
+//                  back, held against it while buried; both heads bending as they vibrate (the
+//                  front one moved by the air inside), the air glowing with the shell's sound, a
+//                  port hole in the front head when the shell is open (Tube Shape), and the
+//                  pillow resting against the batter head when a wide Muting Hand touches it.
 //   Filter, Drive, Output, LFO, Envelope, Random: small cards on the right with their curves.
 //
 // A sample pad shows its touch strip as a box: fingers on it, pressure as colour and brightness,
@@ -89,6 +95,8 @@ private:
     void drawStopContact(Canvas& canvas, const InstrumentView& view, const NodeView& stop, const Layout& layout);
     void drawHiHatSide(Canvas& canvas, const InstrumentView& view, const BodyView& body, const NodeView& stop,
                        const TouchPadState* touch, float top, float bottom);
+    void drawKickSide(Canvas& canvas, const InstrumentView& view, const BodyView& batter, const BodyView& front,
+                      const Layout& layout, double seconds, float top, float bottom);
     float cardsTop(const InstrumentView& view) const;
     void drawHand(Canvas& canvas, const InstrumentView& view, const NodeView& hand, const Layout& layout);
     void drawStrikes(Canvas& canvas, const InstrumentView& view, const Layout& layout, double seconds);
@@ -119,6 +127,10 @@ private:
     // Cymbal from the side: along its diameter.
     bool sideReady_ = false;
     std::vector<float> sideShapes_; // [slice][mode]
+    // A two-headed drum from the side: across a whole diameter of a Head.
+    bool kickReady_ = false;
+    std::vector<float> kickShapes_; // [slice][mode]
+    std::array<float, synth::kMaxModes> frontPhase_{}; // slow motion of the second head
     std::vector<Vec2> points_;
     std::vector<Colour> colours_;
 

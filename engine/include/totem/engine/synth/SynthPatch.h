@@ -161,6 +161,8 @@ SynthPatch makeTablaDayan(); // the small, right-hand tabla: harmonic overtones
 SynthPatch makeTablaBayan(); // the large, left-hand tabla: press the pad to bend the pitch up
 SynthPatch makeSnare();
 SynthPatch makeMarimba(); // pad pitch 0 = C4
+SynthPatch makeRockKick(); // 22", pillow, ported front head: short and punchy
+SynthPatch makeJazzKick(); // 18", open, both heads whole: tonal, rings
 SynthPatch makeHiHat();   // the lowest third of the strip is the pedal
 
 } // namespace totem

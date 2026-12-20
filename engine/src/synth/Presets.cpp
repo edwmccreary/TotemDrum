@@ -247,6 +247,124 @@ SynthPatch makeSnare() {
     return p;
 }
 
+// Kick drum: a felt beater on a pedal swings into the batter head; the air in the shell carries
+// the push to the front head. The strip runs from dead centre (bottom: deepest, fattest) out
+// towards the rim (top: more overtones and attack). Pressing the pad buries the beater: it stays
+// against the head and chokes it, as a drummer leaving the beater down does.
+//   Tension    a hard hit stretches the big, slack head: it starts sharp and falls in pitch
+//   Shell      the air inside rings at its own few hundred Hz: the drum's "box"
+//   Front head moved by the air. Rock: a port hole lets the air out, so it hardly moves and the
+//              shell rings short; jazz: whole, it rings along with the batter head
+//   Pillow     rock: lies against the batter head near the rim and shortens the ring
+//   Click      the beater's hard face on the head: a short burst of high noise
+namespace {
+struct KickSize {
+    const char* name;
+    float pitch, decay, highDamping, grams, tension, glide;      // batter head
+    float beaterHardness, beaterGrams, beaterSpeed;              // beater
+    float shellPitch, shellDecay, shellShape, shellLevel;        // the air inside (Shape 1 = ported)
+    float frontPitch, frontDecay, frontGrams, frontDrive, frontLevel;
+    float pillow;                                                // 0 = none
+    float clickTone, clickLevel;
+    float level;                                                 // dB
+};
+
+SynthPatch makeKick(const KickSize& k) {
+    Builder b;
+    b.patch.name = k.name;
+    const auto strike = b.add(NodeType::Strike, 0.05f, 0.1f);
+    const auto finger = b.add(NodeType::Finger, 0.05f, 0.3f);
+    const auto pressure = b.add(NodeType::Pressure, 0.05f, 0.5f);
+    const auto side = b.add(NodeType::Side, 0.05f, 0.8f);
+    const auto beater = b.add(NodeType::Striker, 0.3f, 0.15f);
+    const auto click = b.add(NodeType::Noise, 0.3f, 0.02f);
+    const auto buried = b.add(NodeType::MutingHand, 0.3f, 0.4f);
+    const auto head = b.add(NodeType::Head, 0.5f, 0.35f);
+    const auto shell = b.add(NodeType::Tube, 0.7f, 0.6f);
+    const auto front = b.add(NodeType::Head, 0.75f, 0.3f);
+    const auto output = b.add(NodeType::Output, 0.95f, 0.4f);
+
+    auto& p = b.patch;
+    p.set(beater, param::striker::Hardness, k.beaterHardness);
+    p.set(beater, param::striker::Weight, k.beaterGrams); // the felt and what the pedal adds to it
+    p.set(beater, param::striker::Position, 0.0f);        // all of it comes from the finger
+    p.set(beater, param::striker::Width, 0.18f);          // a 2 1/2" face on a 22" head
+    p.set(beater, param::striker::Edge, 0.0f);
+    p.set(beater, param::striker::Damping, 0.3f);
+    p.set(beater, param::striker::Speed, k.beaterSpeed);
+    p.set(click, param::noise::Attack, 0.2f);
+    p.set(click, param::noise::Decay, 4.0f);
+    p.set(click, param::noise::Tone, k.clickTone);
+    p.set(click, param::noise::Focus, 0.35f);
+    p.set(buried, param::hand::Position, 0.0f);
+    p.set(buried, param::hand::Amount, 0.0f);
+    p.set(buried, param::hand::Width, 0.18f);
+    p.set(head, param::body::Pitch, k.pitch);
+    p.set(head, param::body::Decay, k.decay);
+    p.set(head, param::body::HighDamping, k.highDamping);
+    p.set(head, param::body::Weight, k.grams);
+    p.set(head, param::body::Centre, 0.0f); // the strip runs from the centre out
+    p.set(head, param::body::Tension, k.tension);
+    p.set(head, param::body::Glide, k.glide);
+    p.set(shell, param::tube::Pitch, k.shellPitch);
+    p.set(shell, param::tube::Decay, k.shellDecay);
+    p.set(shell, param::tube::Overtones, 0.3f);
+    p.set(shell, param::tube::Shape, k.shellShape);
+    p.set(front, param::body::Pitch, k.frontPitch);
+    p.set(front, param::body::Decay, k.frontDecay);
+    p.set(front, param::body::HighDamping, 0.5f);
+    p.set(front, param::body::Weight, k.frontGrams);
+    p.set(front, param::body::Centre, 0.0f);
+    p.set(front, param::body::Tension, 0.0f);
+    p.set(output, param::output::Level, k.level);
+
+    b.link(strike, 0, beater);
+    b.link(strike, 0, click);
+    b.link(finger, 0, beater, param::striker::Position);
+    b.link(beater, 0, head);
+    b.link(finger, 0, buried, param::hand::Position); // the beater stays where it struck...
+    b.link(pressure, 0, buried, param::hand::Amount);  // ...as firmly as the pad is pressed
+    b.link(buried, 0, head);
+    if (k.pillow > 0.0f) {
+        const auto pillow = b.add(NodeType::MutingHand, 0.3f, 0.6f);
+        p.set(pillow, param::hand::Position, 1.0f); // against the head near the rim
+        p.set(pillow, param::hand::Amount, k.pillow);
+        p.set(pillow, param::hand::Width, 0.45f);
+        b.link(pillow, 0, head);
+    }
+    b.link(side, 0, head, param::body::Decay, 0.35f);
+    b.link(head, 0, output);
+    b.link(head, 1, shell);
+    b.link(head, 1, front, 0, k.frontDrive);
+    b.link(shell, 0, output, 0, k.shellLevel);
+    b.link(front, 0, output, 0, k.frontLevel);
+    b.link(click, 0, output, 0, k.clickLevel);
+    return p;
+}
+} // namespace
+
+SynthPatch makeRockKick() {
+    return makeKick({.name = "Rock Kick",
+                     .pitch = 55.0f, .decay = 0.5f, .highDamping = 0.5f, .grams = 120.0f, .tension = 4.0f, .glide = 50.0f,
+                     .beaterHardness = 0.6f, .beaterGrams = 60.0f, .beaterSpeed = 4.0f,
+                     .shellPitch = 370.0f, .shellDecay = 0.06f, .shellShape = 1.0f, .shellLevel = 0.5f,
+                     .frontPitch = 60.0f, .frontDecay = 0.15f, .frontGrams = 100.0f, .frontDrive = 0.3f, .frontLevel = 0.5f,
+                     .pillow = 0.5f,
+                     .clickTone = 3500.0f, .clickLevel = 0.5f,
+                     .level = -14.0f});
+}
+
+SynthPatch makeJazzKick() {
+    return makeKick({.name = "Jazz Kick",
+                     .pitch = 80.0f, .decay = 1.2f, .highDamping = 0.35f, .grams = 60.0f, .tension = 2.0f, .glide = 80.0f,
+                     .beaterHardness = 0.4f, .beaterGrams = 50.0f, .beaterSpeed = 3.5f,
+                     .shellPitch = 470.0f, .shellDecay = 0.2f, .shellShape = 0.0f, .shellLevel = 0.5f,
+                     .frontPitch = 85.0f, .frontDecay = 1.0f, .frontGrams = 60.0f, .frontDrive = 0.1f, .frontLevel = 0.25f,
+                     .pillow = 0.0f,
+                     .clickTone = 2500.0f, .clickLevel = 1.2f,
+                     .level = -19.0f});
+}
+
 // Hi-hat: two cymbals on a rod, the top one moved by a pedal. The lowest third of the strip is the
 // pedal (DrumMachine sends the finger there as Pedal, and the rest of the strip as the hat):
 // no finger is open, the finger at the top of the third just closes it, lower presses it shut.

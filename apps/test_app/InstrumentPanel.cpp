@@ -116,6 +116,11 @@ void InstrumentPanel::draw(app::DrumMachine& machine) {
         useInstrument(machine, 6, makeHiHat(), 0.0f);
         useInstrument(machine, 7, makeHiHat(), 2.0f);
     }
+    ImGui::SameLine();
+    if (ImGui::Button("Kicks on 1-2")) { // pad 1 rock, pad 2 jazz
+        useInstrument(machine, 0, makeRockKick(), 0.0f);
+        useInstrument(machine, 1, makeJazzKick(), 0.0f);
+    }
 
     for (int i = 0; i < kNumPads; ++i) {
         char label[8];
@@ -144,6 +149,10 @@ void InstrumentPanel::draw(app::DrumMachine& machine) {
             useInstrument(machine, pad_, makeTablaDayan(), 0.0f);
         if (ImGui::Selectable("Tabla Bayan"))
             useInstrument(machine, pad_, makeTablaBayan(), 0.0f);
+        if (ImGui::Selectable("Rock Kick"))
+            useInstrument(machine, pad_, makeRockKick(), 0.0f);
+        if (ImGui::Selectable("Jazz Kick"))
+            useInstrument(machine, pad_, makeJazzKick(), 0.0f);
         if (ImGui::Selectable("Snare"))
             useInstrument(machine, pad_, makeSnare(), 0.0f);
         if (ImGui::Selectable("Hi-Hat"))

@@ -504,13 +504,70 @@ TEST_CASE("Hi-hat: the pedal claps the cymbals together, louder the quicker") {
     CHECK(peak(s) < 0.3f * peak(stomp));
 }
 
+// The strongest frequency between lo and hi Hz, from `from` to `to` seconds.
+double strongestBetween(const Signal& s, double lo, double hi, double from, double to) {
+    double best = lo, level = 0.0;
+    for (double hz = lo; hz <= hi; hz += 0.5)
+        if (const double l = levelAt(s, hz, from, to); l > level) {
+            level = l;
+            best = hz;
+        }
+    return best;
+}
+
+TEST_CASE("Kick: a hard hit starts sharp and settles; rock is short, jazz rings") {
+    auto play = [](const SynthPatch& patch, float velocity, float position = 0.0f, float pressure = 0.0f) {
+        Player player(patch);
+        player.params.controls.position = position;
+        player.params.controls.pressure = pressure;
+        return player.hit(velocity, 1.0);
+    };
+    for (const SynthPatch& patch : {makeRockKick(), makeJazzKick()}) {
+        INFO(patch.name);
+        const Signal hard = play(patch, 1.0f), soft = play(patch, 0.2f);
+        const double early = strongestBetween(hard, 40.0, 120.0, 0.0, 0.08);
+        const double late = strongestBetween(hard, 40.0, 120.0, 0.2, 0.5);
+        const double gentle = strongestBetween(soft, 40.0, 120.0, 0.0, 0.08);
+        MESSAGE(patch.name, ": hard starts at ", early, " Hz, settles at ", late, " Hz; soft starts at ", gentle, " Hz");
+        CHECK(early > gentle + 1.0); // the head stretched by a hard hit
+        // Off-centre: more of the head's first overtone (the one with a still line through the centre,
+        // about 1.59 x the pitch) against its fundamental, unless a pillow lies where it moves.
+        // The fundamental stays strong: the heavy beater hands over its push wherever it lands.
+        auto overtone = [&](const Signal& s) {
+            const double f = strongestBetween(s, 40.0, 120.0, 0.02, 0.2);
+            return levelAt(s, strongestBetween(s, 1.45 * f, 1.75 * f, 0.02, 0.2), 0.02, 0.2) / levelAt(s, f, 0.02, 0.2);
+        };
+        const Signal centre = play(patch, 0.8f, 0.0f), edge = play(patch, 0.8f, 1.0f);
+        MESSAGE("first overtone vs fundamental: centre ", overtone(centre), ", off-centre ", overtone(edge));
+        const auto hands = std::count_if(patch.nodes.begin(), patch.nodes.end(),
+                                         [](const PatchNode& n) { return n.type == NodeType::MutingHand; });
+        if (hands == 1) // only the hand that buries the beater: no pillow
+            CHECK(overtone(edge) > 10.0 * overtone(centre));
+        // Burying the beater chokes the ring.
+        const Signal open = play(patch, 0.8f, 0.1f), buried = play(patch, 0.8f, 0.1f, 1.0f);
+        MESSAGE("0.15-0.4 s: open ", rms(open, 0.15, 0.4), ", buried ", rms(buried, 0.15, 0.4));
+        CHECK(rms(buried, 0.15, 0.4) < 0.3 * rms(open, 0.15, 0.4));
+    }
+    // A rock kick: a low thump, gone quickly. A jazz kick: higher, and it rings on.
+    const Signal rock = play(makeRockKick(), 0.8f), jazz = play(makeJazzKick(), 0.8f);
+    const double rockPitch = strongestBetween(rock, 40.0, 120.0, 0.0, 0.2);
+    const double jazzPitch = strongestBetween(jazz, 40.0, 120.0, 0.0, 0.2);
+    MESSAGE("pitch rock ", rockPitch, " Hz, jazz ", jazzPitch, " Hz; 0.3-0.6 s vs peak: rock ",
+            rms(rock, 0.3, 0.6) / peak(rock), ", jazz ", rms(jazz, 0.3, 0.6) / peak(jazz));
+    CHECK(rockPitch > 48.0);
+    CHECK(rockPitch < 68.0);
+    CHECK(jazzPitch > 72.0);
+    CHECK(jazzPitch < 95.0);
+    CHECK(rms(rock, 0.3, 0.6) / peak(rock) < 0.25 * rms(jazz, 0.3, 0.6) / peak(jazz));
+}
+
 TEST_CASE("Any settings stay stable") {
     std::mt19937 random(1);
     std::uniform_real_distribution<float> unit(0.0f, 1.0f);
     for (double rate : {44100.0, 48000.0, 96000.0})
         for (int round = 0; round < 60; ++round) {
             const bool alone = round % 3 == 0; // without a tube, which can go on collecting sound
-            const SynthPatch presets[] = {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeHiHat()};
+            const SynthPatch presets[] = {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeRockKick(), makeJazzKick(), makeHiHat()};
             SynthPatch patch = alone ? Plain(std::array{NodeType::Head, NodeType::Bar, NodeType::Cymbal}[static_cast<std::size_t>(round / 3 % 3)]).patch
                                      : presets[static_cast<std::size_t>(round) % std::size(presets)];
             for (PatchNode& n : patch.nodes)
@@ -614,7 +671,7 @@ TEST_CASE("Force input: a measured push plays the drum") {
 }
 
 TEST_CASE("Preset loudness") {
-    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeHiHat()})
+    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeRockKick(), makeJazzKick(), makeHiHat()})
         for (float position : {0.1f, 0.3f, 0.5f}) {
             Player player(patch);
             player.params.controls.position = position;

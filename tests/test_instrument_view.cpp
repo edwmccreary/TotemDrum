@@ -264,7 +264,7 @@ TEST_CASE("Hi-hat: the view tells how far apart the cymbals are, and the screen 
 }
 
 TEST_CASE("Main screen draws every instrument, a sample pad and no pad at all") {
-    for (const SynthPatch& patch : {makeHandDrum(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeMarimba(), makeHiHat()}) {
+    for (const SynthPatch& patch : {makeHandDrum(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeMarimba(), makeRockKick(), makeJazzKick(), makeHiHat()}) {
         INFO(patch.name);
         auto program = compiled(patch);
         program->watch(true);
@@ -305,4 +305,35 @@ TEST_CASE("Main screen draws every instrument, a sample pad and no pad at all") 
     RecordingCanvas sample;
     visual.draw(sample, view, &touch, 0.1);
     CHECK(sample.shapes > 4);
+}
+
+TEST_CASE("Main screen: a kick shows the drum from the side as well, a one-headed drum does not") {
+    auto highestOnTheRight = [](const SynthPatch& patch) {
+        auto program = compiled(patch);
+        program->watch(true);
+        SynthProgram::RenderParams params;
+        std::vector<float> l(800), r(800);
+        app::InstrumentVisual visual;
+        InstrumentView view;
+        view.pad = 0;
+        view.synth = true;
+        float highest = 1e9f;
+        for (int i = 0; i < 10; ++i) {
+            if (i == 1) {
+                program->strike(0.9f);
+                view.hits = 1;
+            }
+            program->render(params, l.data(), r.data(), 800);
+            program->fillView(view);
+            RecordingCanvas canvas;
+            visual.draw(canvas, view, nullptr, i / 60.0);
+            highest = canvas.highestLineOnTheRight;
+        }
+        return highest;
+    };
+    for (const SynthPatch& kick : {makeRockKick(), makeJazzKick()}) {
+        INFO(kick.name);
+        CHECK(highestOnTheRight(kick) < 160.0f); // the shell, down from the top of the column
+    }
+    CHECK(highestOnTheRight(makeHandDrum()) > 300.0f); // only the cards
 }

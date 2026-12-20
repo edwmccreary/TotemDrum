@@ -201,6 +201,7 @@ void InstrumentVisual::draw(Canvas& canvas, const InstrumentView& view, const To
         sparks_.clear();
         strikeCounts_.clear();
         phase_.fill(0.0f);
+        frontPhase_.fill(0.0f);
         direction_.fill(1.0f);
         peakEnergy_ = 0.0f;
         haveStrike_ = false;
@@ -229,6 +230,7 @@ void InstrumentVisual::track(const InstrumentView& view, double seconds, float d
     if (body != nullptr && body->id != bodyId_) {
         bodyId_ = body->id;
         phase_.fill(0.0f);
+        frontPhase_.fill(0.0f);
         peakEnergy_ = 0.0f;
     }
 
@@ -260,6 +262,7 @@ void InstrumentVisual::track(const InstrumentView& view, double seconds, float d
             strikes_.push_back(s);
             if (body != nullptr && n.touches == body->id) {
                 phase_.fill(0.0f);
+                frontPhase_.fill(0.0f);
                 peakEnergy_ = 0.0f;
             }
         } else { // Noise: a burst of sparks at the strike
@@ -312,6 +315,15 @@ void InstrumentVisual::track(const InstrumentView& view, double seconds, float d
         float& p = phase_[static_cast<std::size_t>(k)];
         p += 2.0f * kPi * f0 * body->ratio[static_cast<std::size_t>(k)] * dt;
         p -= 2.0f * kPi * std::floor(p / (2.0f * kPi));
+    }
+    if (view.bodyCount > 1) { // a second body, in slow motion like the first
+        const BodyView& second = view.bodies[1];
+        const float f1 = kSlowMotionHz * std::sqrt(std::max(second.pitch, 1.0f) / 100.0f);
+        for (int k = 0; k < second.modes; ++k) {
+            float& p = frontPhase_[static_cast<std::size_t>(k)];
+            p += 2.0f * kPi * f1 * second.ratio[static_cast<std::size_t>(k)] * dt;
+            p -= 2.0f * kPi * std::floor(p / (2.0f * kPi));
+        }
     }
     float energy = 0.0f;
     for (int k = 0; k < body->modes; ++k)
@@ -424,6 +436,9 @@ void InstrumentVisual::drawSynth(Canvas& canvas, const InstrumentView& view, con
     drawCards(canvas, view, seconds);
     if (stop != nullptr && layout.cymbal)
         drawHiHatSide(canvas, view, *body, *stop, touch, 30.0f, cardsTop(view) - 14.0f);
+    if (body != nullptr && body->type == NodeType::Head && view.bodyCount > 1 && view.bodies[1].type == NodeType::Head)
+        if (const NodeView* front = view.node(view.bodies[1].id); front != nullptr && front->hears == body->id)
+            drawKickSide(canvas, view, *body, view.bodies[1], layout, seconds, 30.0f, cardsTop(view) - 14.0f);
 }
 
 void InstrumentVisual::drawHead(Canvas& canvas, const InstrumentView& view, const BodyView& body, const Layout& layout) {
@@ -807,6 +822,167 @@ void InstrumentVisual::drawHiHatSide(Canvas& canvas, const InstrumentView& view,
             }
     if (!fingerShown && down > 0.0f) // played by the sequencer
         canvas.disc({gx, gTop + (gBottom - gTop) * down}, 5.0f, hsv(0.12f, 0.3f, 0.8f, 0.8f));
+}
+
+// A two-headed drum (a kick) from the side, between y `top` and `bottom` on the right of the screen:
+// the batter head on the left with the pedal in front of it, the shell, the front head on the right.
+void InstrumentVisual::drawKickSide(Canvas& canvas, const InstrumentView& view, const BodyView& batter,
+                                    const BodyView& front, const Layout& layout, double seconds, float top, float bottom) {
+    if (bottom - top < 150.0f)
+        return;
+    constexpr int kSide = 64; // slices across a diameter
+    if (!kickReady_) {
+        kickShapes_.assign(static_cast<std::size_t>((kSide + 1) * synth::kMaxModes), 0.0f);
+        const int modes = synth::modeCount(NodeType::Head);
+        for (int i = 0; i <= kSide; ++i) {
+            const float place = 2.0f * static_cast<float>(i) / kSide - 1.0f; // -1 bottom .. 1 top
+            for (int k = 0; k < modes && k < synth::kMaxModes; ++k) {
+                const float side = place < 0.0f && synth::modeLines(NodeType::Head, k) % 2 == 1 ? -1.0f : 1.0f;
+                kickShapes_[static_cast<std::size_t>(i * synth::kMaxModes + k)] =
+                    side * synth::modeRadial(NodeType::Head, k, std::abs(place));
+            }
+        }
+        kickReady_ = true;
+    }
+    const float x0 = kCardX, w = kCardW, h = bottom - top;
+    rectangle(canvas, x0, top, w, h, {0.05f, 0.05f, 0.06f, 1.0f}, {1.0f, 1.0f, 1.0f, 0.25f}, 1.5f);
+
+    // The pieces touching the batter head: the beater, the hand that buries it, the pillow.
+    const NodeView* beater = nullptr;
+    const NodeView* buried = nullptr;
+    const NodeView* pillow = nullptr;
+    for (int i = 0; i < view.nodeCount; ++i) {
+        const NodeView& n = view.nodes[static_cast<std::size_t>(i)];
+        if (n.touches != batter.id)
+            continue;
+        if (n.type == NodeType::Striker && beater == nullptr)
+            beater = &n;
+        else if (n.type == NodeType::MutingHand && settingValue(n, param::hand::Width) > 0.3f)
+            pillow = &n;
+        else if (n.type == NodeType::MutingHand)
+            buried = &n;
+    }
+    const float bury = buried != nullptr ? std::clamp(settingValue(*buried, param::hand::Amount), 0.0f, 1.0f) : 0.0f;
+    canvas.text({x0 + w / 2.0f, top + 16.0f}, 15.0f, {0.8f, 0.8f, 0.8f, 1.0f}, bury > 0.05f ? "BURIED" : "SIDE");
+
+    // The drum: as tall as it is wide on the left, about 3/4 as deep.
+    const float r = std::min({layout.radius * 0.5f, 0.34f * h, (w - 88.0f) / 1.5f});
+    const float depth = 1.5f * r;
+    const float xBatter = x0 + 74.0f, xFront = xBatter + depth;
+    const float yc = top + 30.0f + (h - 30.0f - 26.0f) / 2.0f;
+    const float yFloor = yc + r + 10.0f;
+    const Colour wood = hsv(0.07f, 0.6f, 0.45f), hoop{0.55f, 0.57f, 0.62f, 1.0f};
+    const float t = static_cast<float>(lastSeconds_);
+    canvas.line({x0 + 8.0f, yFloor}, {x0 + w - 8.0f, yFloor}, {1.0f, 1.0f, 1.0f, 0.15f}, 1.0f);
+
+    // The air inside, glowing with the shell's sound, rippling at its pitch.
+    const NodeView* tube = firstOfType(view, NodeType::Tube);
+    bool ported = false;
+    if (tube != nullptr) {
+        const float hz = settingValue(*tube, param::tube::Pitch);
+        const float hue = pitchHue(hz);
+        const float glow = brightness(tube->level, 2.0f);
+        ported = settingValue(*tube, param::tube::Shape) > 0.5f;
+        rectangle(canvas, xBatter, yc - r, depth, 2.0f * r, hsv(hue, 0.9f, 0.3f + 0.6f * glow, 0.5f * glow), {}, 0.0f);
+        const float wobbleHz = kSlowMotionHz * std::sqrt(hz / 100.0f);
+        for (int k = 1; k <= 3; ++k) {
+            const float x = xBatter + depth * static_cast<float>(k) / 4.0f +
+                            4.0f * glow * std::sin(2.0f * kPi * wobbleHz * static_cast<float>(k) * t);
+            canvas.line({x, yc - r + 4.0f}, {x, yc + r - 4.0f}, hsv(hue, 0.4f, 1.0f, 0.08f + 0.5f * glow), 1.0f);
+        }
+    }
+
+    // A head from the side: bending, coloured by how it moves (moving out of the drum is warm).
+    auto drawHeadLine = [&](const BodyView& body, const std::array<float, synth::kMaxModes>& phases, float x,
+                            float outwards, float reference, bool port) {
+        Vec2 previous{};
+        Colour previousColour{};
+        for (int i = 0; i <= kSide; ++i) {
+            const float place = 2.0f * static_cast<float>(i) / kSide - 1.0f;
+            float speed = 0.0f;
+            for (int k = 0; k < body.modes; ++k) {
+                const auto m = static_cast<std::size_t>(k);
+                const float way = &phases == &phase_ ? direction_[m] : 1.0f;
+                speed += way * body.amplitude[m] / reference * std::cos(phases[m]) *
+                         kickShapes_[static_cast<std::size_t>(i * synth::kMaxModes + k)];
+            }
+            const Vec2 p{x + outwards * 12.0f * std::tanh(1.5f * speed), yc - place * r};
+            Colour c = fieldColour(outwards * speed);
+            c = {std::max(c.r, 0.6f), std::max(c.g, 0.6f), std::max(c.b, 0.58f), 1.0f}; // a pale head where it is still
+            const bool hole = port && place > -0.75f && place < -0.25f;
+            if (i > 0 && !hole)
+                canvas.line(previous, p, previousColour, 3.5f);
+            previous = p;
+            previousColour = c;
+        }
+        for (const float side : {-1.0f, 1.0f}) // the hoop
+            canvas.line({x, yc + side * (r - 2.0f)}, {x, yc + side * (r + 6.0f)}, hoop, 6.0f);
+    };
+    const float reference = std::max(referenceSpeed(view, batter), 1e-6f);
+    // The front head moves far less than the batter head: shown 4 x larger to be seen.
+    drawHeadLine(front, frontPhase_, xFront, 1.0f, reference * 0.25f, ported);
+    if (ported && tube != nullptr) { // air puffing out of the port
+        const float glow = brightness(tube->level, 2.0f);
+        const Vec2 port{xFront + 4.0f, yc + 0.5f * r};
+        for (int k = 0; k < 3; ++k)
+            canvas.circle(port, (0.12f + 0.08f * static_cast<float>(k)) * r * (0.6f + 0.6f * glow),
+                          hsv(0.55f, 0.2f, 1.0f, 0.5f * glow / static_cast<float>(k + 1)), 1.5f);
+    }
+    // The shell.
+    canvas.line({xBatter, yc - r}, {xFront, yc - r}, wood, 5.0f);
+    canvas.line({xBatter, yc + r}, {xFront, yc + r}, wood, 5.0f);
+    canvas.line({xFront - 10.0f, yc + r}, {xFront + 6.0f, yFloor}, withAlpha(hoop, 0.7f), 2.0f); // a spur
+    // The pillow: resting on the bottom of the shell, against the batter head as far up as it reaches.
+    if (pillow != nullptr) {
+        const float amount = std::clamp(settingValue(*pillow, param::hand::Amount), 0.0f, 1.0f);
+        const float reach = std::clamp(1.2f * settingValue(*pillow, param::hand::Width), 0.2f, 0.8f) * r;
+        const Vec2 centre{xBatter + 4.0f + 0.4f * reach, yc + r - 0.5f * reach};
+        const std::vector<Vec2> shape = superellipse(centre, {0.0f, -1.0f}, 0.5f * reach, 0.45f * reach + 6.0f, 2.5f);
+        fan(canvas, centre, shape, hsv(0.75f, 0.15f, 0.85f, 0.25f + 0.5f * amount));
+        canvas.polyline(shape, hsv(0.75f, 0.25f, 1.0f, 0.6f), 1.5f, true);
+    }
+    drawHeadLine(batter, phase_, xBatter, -1.0f, reference, false);
+
+    // The pedal and beater. Where it lands: the strip from the centre of the head up towards the rim.
+    if (beater == nullptr)
+        return;
+    const Strike* latest = nullptr;
+    for (auto s = strikes_.rbegin(); s != strikes_.rend(); ++s)
+        if (s->striker == beater->id) {
+            latest = &*s;
+            break;
+        }
+    NodeView struck;
+    struck.type = NodeType::Striker;
+    struck.params = bury > 0.05f || latest == nullptr ? beater->params : latest->params;
+    const float place = std::clamp(placeOf(view, settingValue(struck, param::striker::Position)), -1.0f, 1.0f);
+    const float hardness = settingValue(struck, param::striker::Hardness);
+    const float ball = 8.0f + 6.0f * logPosition(settingValue(struck, param::striker::Weight), 10.0f, 200.0f);
+    const Vec2 pivot{xBatter - 16.0f, yFloor - 8.0f};
+    const Vec2 contact{xBatter - ball - 2.0f, yc - std::abs(place) * synth::kStripRadius * r};
+    const Vec2 shaft = contact - pivot;
+    const float length = std::sqrt(shaft.x * shaft.x + shaft.y * shaft.y);
+    const float atHead = std::atan2(shaft.y, shaft.x);
+    // Swung back after a strike over about 0.2 s; held against the head while buried.
+    float back = 1.0f;
+    if (latest != nullptr) {
+        const float since = static_cast<float>(seconds - latest->at);
+        const float u = std::clamp(since / 0.2f, 0.0f, 1.0f);
+        back = u * u * (3.0f - 2.0f * u);
+    }
+    back *= 1.0f - std::clamp(bury * 4.0f, 0.0f, 1.0f);
+    const float angle = atHead - 0.45f * back;
+    const Vec2 head = pivot + Vec2{std::cos(angle), std::sin(angle)} * length;
+    canvas.line(pivot, head, {0.75f, 0.75f, 0.8f, 1.0f}, 3.0f);
+    const float hue = 0.07f + 0.5f * hardness;
+    canvas.disc(head, ball, hsv(hue, 0.9f - 0.6f * hardness, 1.0f));
+    canvas.circle(head, ball, hsv(hue, 0.9f, 0.35f), 1.5f);
+    if (bury > 0.05f) // pressed in: the pressure colour
+        canvas.circle(head, ball + 4.0f + 6.0f * bury, hsv(0.87f, 0.6f, 1.0f, 0.8f), 2.0f);
+    // The footboard: down while the beater is forward.
+    const Vec2 heel{x0 + 8.0f, yFloor}, toe{pivot.x + 4.0f, yFloor - 6.0f - 16.0f * back};
+    canvas.line(heel, toe, {0.75f, 0.75f, 0.8f, 1.0f}, 5.0f);
+    canvas.disc(pivot, 4.0f, hoop);
 }
 
 float InstrumentVisual::cardsTop(const InstrumentView& view) const {

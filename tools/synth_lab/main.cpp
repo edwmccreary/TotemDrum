@@ -147,6 +147,36 @@ Stereo hiHatDemo(const SynthPatch& patch) {
     return out;
 }
 
+// Kick: centre, soft to hard; centre to rim; buried (the pad held pressed); then a beat.
+Stereo kickDemo(const SynthPatch& patch) {
+    auto program = compiled(patch);
+    SynthProgram::RenderParams p;
+    Stereo out;
+    p.controls.position = 0.0f;
+    for (float velocity : {0.2f, 0.4f, 0.6f, 0.8f, 1.0f}) {
+        program->strike(velocity);
+        play(*program, p, out, 0.8);
+    }
+    for (float position : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+        p.controls.position = position;
+        program->strike(0.8f);
+        play(*program, p, out, 0.8);
+    }
+    p.controls.position = 0.1f;
+    for (float press : {0.0f, 0.3f, 0.6f, 1.0f}) {
+        p.controls.pressure = press;
+        program->strike(0.8f);
+        play(*program, p, out, 0.8);
+        p.controls.pressure = 0.0f;
+    }
+    for (int beat = 0; beat < 8; ++beat) { // four on the floor at 120 bpm
+        program->strike(beat % 2 == 0 ? 0.9f : 0.7f);
+        play(*program, p, out, 0.5);
+    }
+    play(*program, p, out, 1.0);
+    return out;
+}
+
 void speedTest(const SynthPatch& patch) {
     constexpr int kPads = 8;
     constexpr double kSeconds = 10.0;
@@ -188,12 +218,15 @@ int main(int argc, char** argv) {
         std::printf("wrote %s\n", argv[1]);
         return 0;
     }
-    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeHiHat()}) {
+    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeRockKick(), makeJazzKick(), makeHiHat()}) {
         speedTest(patch);
         if (argc > 1) {
             std::filesystem::create_directories(argv[1]);
             const bool hiHat = patch.findType(NodeType::Pedal) != nullptr;
-            writeWav(std::filesystem::path(argv[1]) / (patch.name + ".wav"), hiHat ? hiHatDemo(patch) : demo(patch));
+            const bool kick = std::count_if(patch.nodes.begin(), patch.nodes.end(),
+                                            [](const PatchNode& n) { return n.type == NodeType::Head; }) == 2;
+            writeWav(std::filesystem::path(argv[1]) / (patch.name + ".wav"),
+                     hiHat ? hiHatDemo(patch) : kick ? kickDemo(patch) : demo(patch));
         }
     }
     return 0;

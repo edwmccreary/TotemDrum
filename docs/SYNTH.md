@@ -75,6 +75,8 @@ corrected to what they would have been. Only the hardness that `Edge` gave the s
 | Marimba | One note per pad; F3 + strip sets it |
 | Tabla dayan | Na: strike near the end of the strip with a finger resting halfway. Tin: strike the open skin with a finger resting. Tun: strike the middle, nothing resting |
 | Tabla bayan | Low and booming. Press the pad after striking to bend the pitch up (up to 7 semitones); a flat slap with the hand left down is Ke |
+| Rock kick | 22", a pillow inside, a port in the front head: a short, punchy low thump (about 55 Hz) and a beater click. The strip is where the beater lands: bottom = dead centre, top = towards the rim (the pillow lies there, so it changes little). Press the pad to bury the beater: the harder, the shorter |
+| Jazz kick | 18", open, both heads whole: higher (about 80 Hz), tonal, rings on through the front head. Off-centre brings out the head's overtones; pressing buries the beater and chokes it |
 | Snare | Stick on the top skin, wires buzzing underneath. Brighter towards the rim |
 | Hi-hat | Lowest third of the strip: the pedal. No finger: open, ringing. Finger at the top of the third: half open, sizzling. Lower: closed, a short "tsk", tighter the lower. Land quickly on it: the "chick". Above it: the stick, from the bell to the edge |
 
@@ -101,7 +103,7 @@ These are calculated, not copied from recordings: change them by ear.
 | `engine/src/synth/ModeTable.cpp` | Vibration modes of a membrane, a bar and a cymbal |
 | `engine/src/synth/ModalBody.cpp` | Head, Bar and Cymbal |
 | `engine/src/synth/Nodes.cpp` | All other nodes |
-| `engine/src/synth/Presets.cpp` | Hand drum, marimba, tabla dayan and bayan, snare, hi-hat |
+| `engine/src/synth/Presets.cpp` | Hand drum, marimba, tabla dayan and bayan, rock and jazz kicks, snare, hi-hat |
 
 An edited patch is compiled on the control thread and swapped in. It takes over the state of the old one, so edits can
 be heard while the instrument rings.
@@ -110,12 +112,13 @@ be heard while the instrument rings.
 
 `totem_synth_lab` measures it, and `totem_synth_lab FOLDER` also writes demo WAV files. On the development laptop
 (i5-1135G7, release build) 8 pads take 3.5-4.1% of one core with the hand drum, tabla or snare, 0.9% with the
-marimba, and 6.7% with closed hi-hats (the most work: the cymbals touch all the time).
+marimba, and 6.7% with closed hi-hats (the most work: the cymbals touch all the time). The kicks were measured on
+the desktop PC: about 9-10% (rock) and 8% (jazz) for 8 pads.
 
 ## Stages
 
 1. **Done:** the engine, hand drum, marimba.
 2. **Done:** tabla (dayan and bayan as separate instruments) and snare.
 3. Tambourine.
-4. Hi-hat: **done.** Crash: next.
+4. Hi-hat and kicks (rock and jazz): **done.** Crash: next.
 5. The node editor on the touch display.
