@@ -23,6 +23,7 @@ constexpr double kBendRiseSeconds = 0.002;
 constexpr float kCascadeSplit = 8.0f;
 constexpr float kMaxCascadeRate = 300.0f;  // 1/s
 constexpr float kCascadeEnergy = 0.005f;   // (m/s)^2, summed over the low modes: a gentle hit
+constexpr double kRestHz = 20.0;           // how quickly the place a low mode is held at is followed
 // Coupling: at full Coupling, a mix of the bending of kCouplingDepth pushes back as hard as the
 // lowest mode's own stiffness does. A mode bends the plate as its wave number to the power
 // kCouplingSharpness: 1 would be its curvature, but that sends the energy straight to the
@@ -77,6 +78,8 @@ void ModalBody::silence() noexcept {
     im_.fill(0.0f);
     bend_ = 0.0f;
     psi_ = 0.0f;
+    lowRestRe_.fill(0.0f);
+    lowRestIm_.fill(0.0f);
     steadyIn_ = steadyOut_ = {};
     for (Contact& c : contacts_) {
         c.followSamples = c.moveSamples = 0;
@@ -91,6 +94,8 @@ void ModalBody::adopt(const Node& node) noexcept {
     im_ = old.im_;
     bend_ = old.bend_;
     psi_ = old.psi_;
+    lowRestRe_ = old.lowRestRe_;
+    lowRestIm_ = old.lowRestIm_;
     steadyIn_ = old.steadyIn_;
     steadyOut_ = old.steadyOut_;
     for (Contact& c : contacts_)
@@ -266,6 +271,7 @@ void ModalBody::updateNonlinear(const Context& ctx) noexcept {
     // A random value -1..1 has a mean square of 1/3.
     noiseScale_ = total > 0.0f ? std::sqrt(3.0f / total) : 0.0f;
     cascadeRate_ = lowModes_ < modes_ ? cascadeAmount * kMaxCascadeRate / static_cast<float>(ctx.sampleRate) : 0.0f;
+    restFollow_ = static_cast<float>(1.0 - std::exp(-2.0 * 3.14159265358979 * kRestHz / ctx.sampleRate));
 
     const float omega = 2.0f * kPi * setting(param::body::Pitch);
     coupling_ = couplingAmount * couplingAmount * kCouplingStrength * omega * omega / (kCouplingDepth * kCouplingDepth);
@@ -273,17 +279,28 @@ void ModalBody::updateNonlinear(const Context& ctx) noexcept {
 
 // The low modes give away a share of their energy, larger the harder they ring, and it arrives in
 // the high modes as noise. On average the total stays the same.
+// Only ringing counts: pressed together, a hi-hat's cymbal is held bent, and that bend is not
+// energy it can give away. So each low mode is measured from where it is held (its state followed
+// slowly: held still, stepping sample by sample leaves both parts a little off zero), and only its
+// movement around that place shrinks.
 void ModalBody::cascade() noexcept {
     float low = 0.0f;
-    for (int k = 0; k < lowModes_; ++k)
-        low += re_[at(k)] * re_[at(k)] + im_[at(k)] * im_[at(k)];
+    for (int k = 0; k < lowModes_; ++k) {
+        float& restRe = lowRestRe_[at(k)];
+        float& restIm = lowRestIm_[at(k)];
+        restRe += restFollow_ * (re_[at(k)] - restRe);
+        restIm += restFollow_ * (im_[at(k)] - restIm);
+        const float swingRe = re_[at(k)] - restRe;
+        const float swingIm = im_[at(k)] - restIm;
+        low += swingRe * swingRe + swingIm * swingIm;
+    }
     if (low < kSilentEnergy)
         return;
     const float rate = cascadeRate_ * low / (low + kCascadeEnergy);
     const float keep = std::sqrt(1.0f - rate);
     for (int k = 0; k < lowModes_; ++k) {
-        re_[at(k)] *= keep;
-        im_[at(k)] *= keep;
+        re_[at(k)] = lowRestRe_[at(k)] + keep * (re_[at(k)] - lowRestRe_[at(k)]);
+        im_[at(k)] = lowRestIm_[at(k)] + keep * (im_[at(k)] - lowRestIm_[at(k)]);
     }
     const Float4 push = Float4::all(noiseScale_ * std::sqrt(rate * low) * randomValue(random_));
     for (int k = 0; k < modes_; k += 4)

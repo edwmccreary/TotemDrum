@@ -192,6 +192,9 @@ private:
     float cascadeRate_ = 0.0f; // share of the low modes' energy given per sample, at full strength
     float noiseScale_ = 0.0f;  // turns the energy given into the size of the noise push
     Modes noiseGain_{};        // how the noise pushes each mode: 0 for the low ones
+    Modes lowRestRe_{};        // where each low mode is held (both parts of its state), slowly
+    Modes lowRestIm_{};        // followed: a pressed Stop bends it
+    float restFollow_ = 0.0f;  // share of the way lowRest_ moves per sample
     // Coupling is stepped as in the nonlinear plate papers (scalar auxiliary variable): its stored
     // energy is carried as psi_^2 / 2, which keeps it stable however hard it pushes.
     float coupling_ = 0.0f;    // 1/(m^2 s^2): how hard the bent plate pushes back, per kg
