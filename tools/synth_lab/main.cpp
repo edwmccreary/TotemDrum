@@ -2,6 +2,9 @@
 //
 //   totem_synth_lab                 speed test: how much of one processor core 8 pads need
 //   totem_synth_lab FOLDER          also writes WAV files of each instrument to FOLDER
+//   totem_synth_lab FILE.wav hihat SETTING VALUE ...
+//                                   writes the hi-hat demo with its top cymbal's settings changed,
+//                                   SETTING by number (param::body, param::cymbal), VALUE in its unit
 //
 // Run the speed test on the Raspberry Pi to see how much room there is for more.
 
@@ -17,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <cstdlib>
 #include <vector>
 
 using namespace totem;
@@ -175,7 +179,16 @@ void speedTest(const SynthPatch& patch) {
 } // namespace
 
 int main(int argc, char** argv) {
-    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeHiHat()}) {
+    if (argc > 2 && std::string(argv[2]) == "hihat") { // the hi-hat demo with changed cymbal settings
+        SynthPatch patch = makeHiHat();
+        const auto* top = patch.findType(NodeType::Cymbal);
+        for (int i = 3; i + 1 < argc; i += 2)
+            patch.set(top->id, std::atoi(argv[i]), static_cast<float>(std::atof(argv[i + 1])));
+        writeWav(std::filesystem::path(argv[1]), hiHatDemo(patch));
+        std::printf("wrote %s\n", argv[1]);
+        return 0;
+    }
+    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeHiHat(), makeHiHatCascade(), makeHiHatCoupled()}) {
         speedTest(patch);
         if (argc > 1) {
             std::filesystem::create_directories(argv[1]);

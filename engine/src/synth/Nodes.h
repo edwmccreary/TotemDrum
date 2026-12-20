@@ -175,10 +175,37 @@ private:
     void runFree(const Context& ctx) noexcept;
     void runTouched(const Context& ctx, bool soundIn) noexcept;
     void blockSteady(const Context& ctx) noexcept;
+    void updateNonlinear(const Context& ctx) noexcept; // Cymbal: Cascade and Coupling
+    void cascade() noexcept;                           // one sample of each
+    void coupleBefore() noexcept; // Coupling: before the modes turn,
+    void coupleAfter() noexcept;  // and after
 
     const ModeTable& table_;
     int modes_;
     bool tense_; // has Tension and Glide
+
+    // Cymbal only (experiments, see param::cymbal).
+    static constexpr int kProjections = 4;
+    bool cymbal_;
+    bool nonlinear_ = false;   // Cascade or Coupling is on
+    int lowModes_ = 0;         // Cascade: modes below this give their energy to those above
+    float cascadeRate_ = 0.0f; // share of the low modes' energy given per sample, at full strength
+    float noiseScale_ = 0.0f;  // turns the energy given into the size of the noise push
+    Modes noiseGain_{};        // how the noise pushes each mode: 0 for the low ones
+    // Coupling is stepped as in the nonlinear plate papers (scalar auxiliary variable): its stored
+    // energy is carried as psi_^2 / 2, which keeps it stable however hard it pushes.
+    float coupling_ = 0.0f;    // 1/(m^2 s^2): how hard the bent plate pushes back, per kg
+    float psi_ = 0.0f;         // m/s
+    float psiRef_ = 0.0f;      // sqrt(2 x stored energy + a little), before this sample's turn
+    Modes waveRatio_{};        // wave number / the lowest: how sharply each mode bends the plate
+    Modes curve_{};            // state -> bending: waveRatio / angular frequency
+    Modes pushRe_{};           // how a steady push over one sample moves each mode's state
+    Modes pushIm_{};
+    Modes pushBend_{};         // and how far it bends the plate, times waveRatio
+    Modes stretchPush_{};      // this sample's push from the stretching, per mode
+    Modes imBefore_{};
+    std::array<Modes, kProjections> projectA_{}, projectB_{};
+    std::uint32_t random_ = 0x9E3779B9u;
     std::vector<Contact> contacts_;
 
     Modes ratio_{}; // frequency / pitch

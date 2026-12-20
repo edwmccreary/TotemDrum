@@ -318,6 +318,27 @@ SynthPatch makeHiHat() {
     return p;
 }
 
+// Experiments on the hi-hat: the same instrument, its top cymbal made less bell-like in two ways.
+// B: the low modes leak energy into the high ones as noise (Cascade).
+SynthPatch makeHiHatCascade() {
+    SynthPatch p = makeHiHat();
+    p.name = "Hi-Hat B (Cascade)";
+    const auto* top = p.findType(NodeType::Cymbal);
+    p.set(top->id, param::cymbal::Cascade, 0.7f);
+    p.set(top->id, param::body::HighDamping, 0.3f); // the noise dies away as it does in a real hat
+    return p;
+}
+
+// C: the modes push each other as the plate bends (Coupling).
+SynthPatch makeHiHatCoupled() {
+    SynthPatch p = makeHiHat();
+    p.name = "Hi-Hat C (Coupling)";
+    const auto* top = p.findType(NodeType::Cymbal);
+    p.set(top->id, param::cymbal::Coupling, 0.7f);
+    p.set(top->id, param::body::HighDamping, 0.4f); // the high modes must let go of what they are given
+    return p;
+}
+
 SynthPatch makeMarimba() {
     Builder b;
     b.patch.name = "Marimba";

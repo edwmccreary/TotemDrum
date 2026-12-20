@@ -137,6 +137,10 @@ namespace force { enum { Strength, Position, Width }; }
 namespace stop { enum { Open, Gap, Hardness, Damping, Speed, Position, Width }; }
 namespace pedal { enum { Zone }; }
 namespace body { enum { Pitch, Decay, HighDamping, Weight, Centre, Overtones, Tension, Glide }; } // Head, Bar, Cymbal
+// A Cymbal's own settings after the shared five. Both make a hard hit less bell-like (experiments):
+//   Cascade   energy leaks from the low modes into the high ones as noise, the faster the harder it rings
+//   Coupling  the modes push each other as the plate bends, as a real thin cymbal does
+namespace cymbal { enum { Cascade = param::body::Centre + 1, Coupling }; }
 namespace tube { enum { Pitch, Decay, Overtones, Shape, FollowPitch }; }
 namespace noise { enum { Attack, Decay, Tone, Focus }; }
 namespace rattle { enum { Tone, Focus, Gap, Release }; }
@@ -152,5 +156,7 @@ SynthPatch makeTablaBayan(); // the large, left-hand tabla: press the pad to ben
 SynthPatch makeSnare();
 SynthPatch makeMarimba(); // pad pitch 0 = C4
 SynthPatch makeHiHat();   // the lowest third of the strip is the pedal
+SynthPatch makeHiHatCascade(); // experiment B: the hi-hat with Cascade
+SynthPatch makeHiHatCoupled(); // experiment C: the hi-hat with Coupling
 
 } // namespace totem
