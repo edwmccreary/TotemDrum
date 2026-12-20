@@ -161,7 +161,6 @@ SynthPatch makeTablaBayan(); // the large, left-hand tabla: press the pad to ben
 SynthPatch makeSnare();
 SynthPatch makeMarimba(); // pad pitch 0 = C4
 SynthPatch makeHiHat();   // the lowest third of the strip is the pedal
-SynthPatch makeHiHatCascade(); // experiment B: the hi-hat with Cascade
-SynthPatch makeHiHatWander();  // experiment C: Cascade, its tones blended by Wander
+SynthPatch makeHiHatCascade(); // the hi-hat, drier: Wash decay instead of Wander
 
 } // namespace totem
