@@ -410,40 +410,53 @@ void HardwarePanel::drawScreen(ImDrawList& out, const app::DrumMachine& machine)
     };
 
     out.AddRectFilled(origin, end, IM_COL32(0, 0, 0, 255));
+    constexpr auto kSplit = static_cast<float>(app::kSplitX);
+    constexpr auto kH = static_cast<float>(app::kScreenHeight);
+    const double seconds = static_cast<double>(SDL_GetTicksNS()) * 1e-9;
+    // The right half when the left shows the instrument, else the whole screen.
+    const float left = view.instrument ? kSplit : 0.0f;
+    const float width = static_cast<float>(app::kScreenWidth) - left;
     if (view.instrument) {
         // Same scale both ways, so circles stay round; the panel's display isn't exactly 5:3.
         const float scale = std::min(sx, sy);
         const ImVec2 corner{origin.x + (end.x - origin.x - scale * static_cast<float>(app::kScreenWidth)) / 2.0f,
                             origin.y + (end.y - origin.y - scale * static_cast<float>(app::kScreenHeight)) / 2.0f};
-        out.PushClipRect(origin, end, true);
         ImGuiCanvas canvas(out, corner, scale);
         const InstrumentView& instrument = machine.instrumentView();
         const app::TouchPadState* touch = instrument.pad >= 0 ? &machine.touchPad(instrument.pad) : nullptr;
-        visual_.draw(canvas, instrument, touch, static_cast<double>(SDL_GetTicksNS()) * 1e-9);
+        out.PushClipRect(origin, at(kSplit, kH), true);
+        visual_.draw(canvas, instrument, touch, seconds, {0.0f, 0.0f, kSplit, kH});
         out.PopClipRect();
-    } else if (view.grid) {
+        if (view.room) {
+            out.PushClipRect(at(kSplit, 0.0f), end, true);
+            room_.draw(canvas, machine, seconds, {kSplit, 0.0f, width, kH});
+            out.PopClipRect();
+        }
+        out.AddLine(at(kSplit, 0.0f), at(kSplit, kH), IM_COL32(70, 70, 75, 255), std::max(1.0f, sx));
+    }
+    if (view.grid) {
         constexpr int kColumns = 4;
-        constexpr float kCellW = static_cast<float>(app::kScreenWidth) / kColumns;
+        const float cellW = width / kColumns;
         constexpr float kCellH = static_cast<float>(app::kScreenHeight) / 2.0f;
         const float line = std::max(1.0f, 2.0f * sx);
         for (std::size_t i = 0; i < view.cells.size(); ++i) {
             const auto& cell = view.cells[i];
-            const float x = kCellW * static_cast<float>(i % kColumns);
+            const float x = left + cellW * static_cast<float>(i % kColumns);
             const float y = kCellH * static_cast<float>(i / kColumns);
             if (cell.used) {
-                out.AddRectFilled(at(x, y), at(x + kCellW * std::clamp(cell.value, 0.0f, 1.0f), y + kCellH),
+                out.AddRectFilled(at(x, y), at(x + cellW * std::clamp(cell.value, 0.0f, 1.0f), y + kCellH),
                                   kScreenBarColour);
-                fitted(x + kCellW / 2.0f, y + kCellH / 2.0f, kCellW * 0.88f, kCellH * 0.8f, kCellH * 0.36f,
+                fitted(x + cellW / 2.0f, y + kCellH / 2.0f, cellW * 0.88f, kCellH * 0.8f, kCellH * 0.36f,
                        kScreenTextColour, cell.name);
             }
-            out.AddRect(at(x, y), at(x + kCellW, y + kCellH), kScreenTextColour, 0.0f, 0, line);
+            out.AddRect(at(x, y), at(x + cellW, y + kCellH), kScreenTextColour, 0.0f, 0, line);
         }
-    } else {
-        constexpr auto w = static_cast<float>(app::kScreenWidth);
+    } else if (!view.room) {
+        const float w = width, cx = left + width / 2.0f;
         constexpr auto h = static_cast<float>(app::kScreenHeight);
-        fitted(w / 2.0f, h / 2.0f, w * 0.8f, h * 0.2f, h * 0.2f, kScreenTextColour, view.text);
+        fitted(cx, h / 2.0f, w * 0.8f, h * 0.2f, h * 0.2f, kScreenTextColour, view.text);
         if (!view.hint.empty())
-            fitted(w / 2.0f, h * 0.68f, w * 0.8f, h * 0.06f, h * 0.06f, kScreenHintColour, view.hint);
+            fitted(cx, h * 0.68f, w * 0.8f, h * 0.06f, h * 0.06f, kScreenHintColour, view.hint);
     }
     out.AddRect(origin, end, kOutlineColour, 0.0f, 0, 1.0f);
 }

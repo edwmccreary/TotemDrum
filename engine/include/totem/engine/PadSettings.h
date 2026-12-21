@@ -21,6 +21,10 @@ enum class PadParam : std::uint8_t {
     PressureToGain,      // 0 .. 1: how strongly continuous pad pressure scales the level
     ChokeGroup,          // 0 = none, 1..15
     PlayMode,            // 0 = one-shot, 1 = gate
+    InRoom,              // 0 = dry (straight to the mix, panned), 1 = heard in the room (see Room.h)
+    RoomX,               // metres from the origin: + right (as the room is drawn)
+    RoomY,               // metres from the origin: + towards the front wall
+    RoomZ,               // metres from the origin: + up
 };
 
 struct PadSettings {
@@ -33,6 +37,10 @@ struct PadSettings {
     float pressureToGain = 0.0f;
     int chokeGroup = 0;
     PlayMode playMode = PlayMode::Gate;
+    bool inRoom = false; // where the pad stands in the room: relative to the room's origin, in metres
+    float roomX = 0.0f;
+    float roomY = 1.0f;
+    float roomZ = 1.0f;
 };
 
 // The range a pad setting is edited in, e.g. on the touch display. Tune is in whole semitones.
@@ -65,6 +73,10 @@ constexpr PadParamRange padParamRange(PadParam param) noexcept {
     case PadParam::PressureToGain: return {0.0f, 1.0f};
     case PadParam::ChokeGroup: return {0.0f, 15.0f};
     case PadParam::PlayMode: return {0.0f, 1.0f};
+    case PadParam::InRoom: return {0.0f, 1.0f};
+    case PadParam::RoomX:
+    case PadParam::RoomY: return {-20.0f, 20.0f};
+    case PadParam::RoomZ: return {-5.0f, 10.0f};
     }
     return {};
 }
@@ -93,6 +105,10 @@ inline void applyPadParam(PadSettings& s, PadParam param, float v) noexcept {
     case PadParam::PressureToGain: s.pressureToGain = std::clamp(v, 0.0f, 1.0f); break;
     case PadParam::ChokeGroup: s.chokeGroup = std::clamp(static_cast<int>(v), 0, 15); break;
     case PadParam::PlayMode: s.playMode = v >= 0.5f ? PlayMode::Gate : PlayMode::OneShot; break;
+    case PadParam::InRoom: s.inRoom = v >= 0.5f; break;
+    case PadParam::RoomX: s.roomX = std::clamp(v, -20.0f, 20.0f); break;
+    case PadParam::RoomY: s.roomY = std::clamp(v, -20.0f, 20.0f); break;
+    case PadParam::RoomZ: s.roomZ = std::clamp(v, -5.0f, 10.0f); break;
     }
 }
 

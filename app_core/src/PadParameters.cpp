@@ -51,8 +51,13 @@ void addNode(ParameterPage& page, const PatchNode& node) {
 } // namespace
 
 std::vector<ParameterPage> parameterPages(const SynthPatch* patch) {
-    std::vector<ParameterPage> pages(1);
+    std::vector<ParameterPage> pages(2);
     ParameterPage& first = pages[0];
+    ParameterPage& room = pages[1]; // where the pad stands in the room
+    room.push_back(padParameter("In\nroom", PadParam::InRoom));
+    room.push_back(padParameter("Room\nX", PadParam::RoomX));
+    room.push_back(padParameter("Room\nY", PadParam::RoomY));
+    room.push_back(padParameter("Room\nZ", PadParam::RoomZ));
     first.push_back(padParameter("Pitch", PadParam::Tune));
     first.push_back(padParameter("Level", PadParam::Gain));
     first.push_back(padParameter("Pan", PadParam::Pan));
@@ -78,7 +83,7 @@ std::vector<ParameterPage> parameterPages(const SynthPatch* patch) {
         ParameterPage* page = nullptr;
         if (n->type == NodeType::Output && fits(pages[0]))
             page = &pages[0];
-        for (std::size_t i = 1; page == nullptr && i < pages.size(); ++i) // the first page with room
+        for (std::size_t i = 2; page == nullptr && i < pages.size(); ++i) // the first page with space
             if (fits(pages[i]))
                 page = &pages[i];
         if (page == nullptr) {
@@ -109,6 +114,10 @@ float padParamValue(const PadSettings& s, PadParam param) {
     case PadParam::PressureToGain: return s.pressureToGain;
     case PadParam::ChokeGroup: return static_cast<float>(s.chokeGroup);
     case PadParam::PlayMode: return s.playMode == PlayMode::Gate ? 1.0f : 0.0f;
+    case PadParam::InRoom: return s.inRoom ? 1.0f : 0.0f;
+    case PadParam::RoomX: return s.roomX;
+    case PadParam::RoomY: return s.roomY;
+    case PadParam::RoomZ: return s.roomZ;
     }
     return 0.0f;
 }
@@ -123,6 +132,17 @@ std::string formatParameter(const SynthPatch* patch, const PadSettings& settings
         case PadParam::Release: std::snprintf(text, sizeof(text), "%.0f ms", v); break;
         case PadParam::PlayMode: std::snprintf(text, sizeof(text), "%s", v > 0.5f ? "gate" : "one shot"); break;
         case PadParam::ChokeGroup: std::snprintf(text, sizeof(text), "%.0f", v); break;
+        case PadParam::InRoom: std::snprintf(text, sizeof(text), "%s", v > 0.5f ? "in the room" : "dry"); break;
+        case PadParam::RoomX:
+        case PadParam::RoomY:
+        case PadParam::RoomZ: std::snprintf(text, sizeof(text), "%+.2f m", v); break;
+        case PadParam::Pan:
+            if (settings.inRoom) {
+                std::snprintf(text, sizeof(text), "(in the room)");
+                break;
+            }
+            std::snprintf(text, sizeof(text), "%.2f", v);
+            break;
         default: std::snprintf(text, sizeof(text), "%.2f", v); break;
         }
     } else if (target.kind == LevelTarget::Kind::Node && patch != nullptr) {

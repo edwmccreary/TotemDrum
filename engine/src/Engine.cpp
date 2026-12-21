@@ -30,6 +30,7 @@ Engine::Engine() {
     rack_[0] = &pads_;
     sequencer_.setOutput(this);
     clock_.prepare(sampleRate_);
+    room_.prepare(sampleRate_);
     buildMetronomeClicks();
 }
 
@@ -40,6 +41,7 @@ void Engine::prepare(double sampleRate) {
     for (Instrument* instrument : rack_)
         if (instrument != nullptr)
             instrument->prepare(sampleRate);
+    room_.prepare(sampleRate);
     metronomeVoice_.kill();
     buildMetronomeClicks();
 }
@@ -156,7 +158,18 @@ void Engine::handleCommand(const Command& c) noexcept {
     // is what lets the control thread free it.
     case CommandType::AssignSample: pads_.sampler.assignSample(c.pad, c.sample); break;
     case CommandType::SetPadProgram: pads_.synth.setProgram(c.pad, c.program); break;
-    case CommandType::SetPadParam: pads_.setPadParam(c.pad, c.param, c.value); break;
+    case CommandType::SetPadParam:
+        pads_.setPadParam(c.pad, c.param, c.value);
+        room_.setPadParam(c.pad, c.param, c.value);
+        break;
+    case CommandType::SetRoomParam: room_.setParam(c.roomParam, c.value); break;
+    case CommandType::PinView:
+        viewPinned_ = c.value >= 0.5f && c.pad < kNumPads;
+        if (viewPinned_) {
+            viewPad_ = c.pad;
+            pads_.synth.watch(c.pad);
+        }
+        break;
     case CommandType::SetPadLevelTarget: pads_.setLevelTarget(c.pad, c.target); break;
     case CommandType::SetSong: sequencer_.setSong(c.song); break;
 
@@ -215,6 +228,7 @@ void Engine::handleCommand(const Command& c) noexcept {
             if (instrument != nullptr)
                 instrument->killAll();
         metronomeVoice_.kill();
+        room_.silence();
         break;
     }
 }
@@ -392,7 +406,7 @@ void Engine::liveControl(int pad, int control, float value) noexcept {
     value = std::clamp(value, lowest, 1.0f);
     LivePad& p = livePads_[pad];
     float& stored = p.controls[static_cast<std::size_t>(known - std::begin(kPadControls))];
-    if (control == kReleaseTimeControl && value != stored && viewPad_ != pad && pads_.synth.shaken(pad)) {
+    if (control == kReleaseTimeControl && value != stored && viewPad_ != pad && !viewPinned_ && pads_.synth.shaken(pad)) {
         viewPad_ = pad; // shaking a tambourine shows it, as a strike would
         pads_.synth.watch(pad);
     }
@@ -527,6 +541,8 @@ void Engine::limit(float* outL, float* outR, int numFrames) noexcept {
 }
 
 void Engine::watchPad(int pad, float velocity) noexcept {
+    if (viewPinned_ && pad != viewPad_)
+        return;
     viewPad_ = pad;
     viewVelocity_ = velocity;
     ++viewHits_;
@@ -547,8 +563,16 @@ void Engine::publishView(int numFrames) noexcept {
 }
 
 void Engine::renderVoices(float* outL, float* outR, int numFrames) noexcept {
+    // The pads in the room go through it, in blocks it can take.
+    for (int done = 0; done < numFrames;) {
+        const int frames = std::min(Room::kMaxBlock, numFrames - done);
+        room_.clear(frames);
+        pads_.render(outL + done, outR + done, frames, &room_);
+        room_.process(outL + done, outR + done, frames);
+        done += frames;
+    }
     for (Instrument* instrument : rack_)
-        if (instrument != nullptr)
+        if (instrument != nullptr && instrument != &pads_)
             instrument->render(outL, outR, numFrames);
     if (metronomeVoice_.isActive())
         metronomeVoice_.render(outL, outR, numFrames);

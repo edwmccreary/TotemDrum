@@ -2,6 +2,7 @@
 
 #include "totem/app/DrumMachine.h"
 #include "totem/app/InstrumentVisual.h"
+#include "totem/app/RoomVisual.h"
 #include "totem/hal/PanelLayout.h"
 #include "totem/hal/SimControlSurface.h"
 
@@ -100,7 +101,8 @@ private:
     float side_ = 0.0f;
     bool shaking_ = false; // Shift held when the pad was grabbed: moved side to side, not struck
 
-    mutable app::InstrumentVisual visual_; // the main screen's picture; keeps its animation between frames
+    mutable app::InstrumentVisual visual_; // the main screen's pictures; they keep their animation between frames
+    mutable app::RoomVisual room_;
 };
 
 } // namespace totem::testapp

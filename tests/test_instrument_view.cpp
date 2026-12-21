@@ -39,12 +39,14 @@ struct RecordingCanvas final : app::Canvas {
     std::vector<Mesh> meshes;
     int shapes = 0;
     bool indicesOk = true;
-    float highestLineOnTheRight = 1e9f; // smallest y of a line in the right-hand column
+    // Smallest y of a line in the column on the right of the instrument picture (the left half of
+    // the screen, 400 wide: the column is its right 38 %).
+    float highestLineOnTheRight = 1e9f;
 
     void line(app::Vec2 a, app::Vec2 b, app::Colour, float) override {
         ++shapes;
         for (const app::Vec2 p : {a, b})
-            if (p.x >= 578.0f)
+            if (p.x >= 250.0f && p.x <= 400.0f)
                 highestLineOnTheRight = std::min(highestLineOnTheRight, p.y);
     }
     void polyline(std::span<const app::Vec2>, app::Colour, float, bool) override { ++shapes; }
@@ -204,7 +206,10 @@ TEST_CASE("Main screen: the strike lights up the head where it landed, then dies
             ++count;
         }
     middle = middle * (1.0f / static_cast<float>(count));
-    CHECK(middle.y > centre.y + 50.0f);
+    float radius = 0.0f;
+    for (const app::Vec2& p : head.points)
+        radius = std::max(radius, std::abs(p.y - centre.y));
+    CHECK(middle.y > centre.y + 0.25f * radius);
     CHECK(std::abs(middle.x - centre.x) < 20.0f);
 
     // Dark again once it has died away.

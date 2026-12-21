@@ -11,7 +11,9 @@ namespace totem::app {
 
 struct TouchPadState;
 
-// The main screen: a live picture of the instrument on the pad struck last, seen from above.
+// The left half of the main and edit screens: a live picture of the instrument on the pad struck
+// last (in edit mode, the pad being edited), seen from above. Where it has one, the instrument from
+// the side stands in a column on the right of it, and the cards in a row underneath.
 //
 //   Head / Bar     every point coloured by how it moves: warm (red -> yellow) moving up, cool
 //                  (violet -> cyan) moving down, brighter the faster, black where it is still.
@@ -55,14 +57,16 @@ struct TouchPadState;
 //                  trail; the frame's acceleration as an arrow; the slots on the near side with
 //                  the discs sliding in them, flashing as they clash; the other hand hitting it
 //                  where the strip says; and a gauge of the pad's side motion.
-//   Filter, Drive, Output, LFO, Envelope, Random: small cards on the right with their curves.
+//   Filter, Drive, Output, LFO, Envelope, Random: small cards underneath with their curves.
 //
 // A sample pad shows its touch strip as a box: fingers on it, pressure as colour and brightness,
 // side motion as the box moving, and a flash at each strike.
 class InstrumentVisual {
 public:
     // `touch`: the touch pad of the pad shown, as the player is touching it (nullptr = none).
-    void draw(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds);
+    // `area`: where on the canvas (the screen, 800 x 480) to draw it.
+    void draw(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds,
+              Rect area = {0.0f, 0.0f, 400.0f, 480.0f});
 
 private:
     struct Strike {
@@ -92,8 +96,15 @@ private:
     void buildHeadTables(NodeType type); // Head or Cymbal
     void buildBarTables();
     void track(const InstrumentView& view, double seconds, float dt);
-    void drawSynth(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds, float dt);
-    void drawSample(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds);
+    // Where the parts of the picture go in the area: the view from above, the column beside it (with
+    // the instrument from the side) and the row of cards underneath.
+    struct Zones {
+        Rect main, side, cards;
+    };
+    static Zones zones(const InstrumentView& view, Rect area, bool side);
+    void drawSynth(Canvas& screen, const InstrumentView& view, const TouchPadState* touch, double seconds, float dt,
+                   Rect area);
+    void drawSample(Canvas& screen, const InstrumentView& view, const TouchPadState* touch, double seconds, Rect area);
     void drawHead(Canvas& canvas, const InstrumentView& view, const BodyView& body, const Layout& layout);
     void drawBar(Canvas& canvas, const InstrumentView& view, const BodyView& body, const Layout& layout);
     void drawRim(Canvas& canvas, const InstrumentView& view, const BodyView& body, const Layout& layout);
@@ -108,15 +119,15 @@ private:
                        const TouchPadState* touch, float top, float bottom);
     void drawKickSide(Canvas& canvas, const InstrumentView& view, const BodyView& batter, const BodyView& front,
                       const Layout& layout, double seconds, float top, float bottom);
-    void drawTambourine(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds, float dt);
+    void drawTambourine(Canvas& canvas, Canvas& sideCanvas, const InstrumentView& view, const TouchPadState* touch,
+                        double seconds, float dt);
     void drawTambourineSide(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds,
                             float top, float bottom);
-    float cardsTop(const InstrumentView& view) const;
     void drawHand(Canvas& canvas, const InstrumentView& view, const NodeView& hand, const Layout& layout);
     void drawStrikes(Canvas& canvas, const InstrumentView& view, const Layout& layout, double seconds);
     void drawPressure(Canvas& canvas, const InstrumentView& view, const Layout& layout);
     void drawNoise(Canvas& canvas, const InstrumentView& view, float dt);
-    void drawCards(Canvas& canvas, const InstrumentView& view, double seconds);
+    void drawCards(Canvas& screen, const InstrumentView& view, double seconds, Rect row);
     float placeOf(const InstrumentView& view, float position) const;
     Vec2 stripPoint(const InstrumentView& view, const Layout& layout, float position) const;
     float referenceSpeed(const InstrumentView& view, const BodyView& body) const;

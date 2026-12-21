@@ -187,6 +187,23 @@ void InstrumentPanel::draw(app::DrumMachine& machine) {
     if (ImGui::SliderFloat("Pad pitch (or hold F3 and use the strip)", &pitch, -24.0f, 24.0f, "%+.0f semitones"))
         machine.setPadPitch(pad_, std::round(pitch));
 
+    // Where the pad stands in the room (Main tab: the room, the listener and the origin).
+    const PadSettings& settings = machine.padSettings(pad_);
+    bool inRoom = settings.inRoom;
+    if (ImGui::Checkbox("In the room (off: dry, with its Pan)", &inRoom))
+        machine.setPadParam(pad_, PadParam::InRoom, inRoom ? 1.0f : 0.0f);
+    if (inRoom) {
+        auto coordinate = [&](const char* name, PadParam param, float value) {
+            const PadParamRange range = padParamRange(param);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+            if (ImGui::SliderFloat(name, &value, range.min, range.max, "%+.2f m"))
+                machine.setPadParam(pad_, param, value);
+        };
+        coordinate("Room X (right of the origin)", PadParam::RoomX, settings.roomX);
+        coordinate("Room Y (towards the front wall)", PadParam::RoomY, settings.roomY);
+        coordinate("Room Z (above the origin)", PadParam::RoomZ, settings.roomZ);
+    }
+
     current = machine.padPatch(pad_);
     float& clickVelocity = clickVelocity_[static_cast<std::size_t>(pad_)];
     auto clickVelocitySlider = [&] {

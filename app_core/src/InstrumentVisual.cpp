@@ -23,8 +23,33 @@ constexpr float kDecades = 3.0f;
 constexpr float kFullBrightness = 4.0f;
 constexpr double kStrikeSeconds = 0.7;      // a striker stays this long
 constexpr double kFollowSeconds = 0.04;     // and follows the late finger position this long
-constexpr float kCardX = 578.0f;            // the cards on the right
+constexpr float kCardX = 578.0f;            // the column on the right (the instrument from the side)
 constexpr float kCardW = 206.0f;
+constexpr float kCardH = 86.0f;             // a card, at full size
+// The parts of the picture, as they are drawn before being fitted into their zone of the screen.
+constexpr Rect kMainZone{30.0f, 10.0f, 510.0f, 465.0f};                  // the view from above
+constexpr Rect kSideZone{kCardX - 6.0f, 24.0f, kCardW + 12.0f, 450.0f}; // the instrument from the side
+constexpr Rect kSampleZone{150.0f, 20.0f, 500.0f, 440.0f};              // a sample pad's strip
+constexpr float kSideTop = 30.0f, kSideBottom = kHeight - 14.0f;
+constexpr float kSmallestText = 10.0f;
+
+bool isCard(NodeType type) {
+    return type == NodeType::Filter || type == NodeType::Drive || type == NodeType::Output || type == NodeType::Lfo ||
+           type == NodeType::Envelope || type == NodeType::Random;
+}
+
+// How wide each card is in a row of `columns` across `width`: no wider than 85 % of full size.
+float cardWidth(float width, int columns) {
+    constexpr float kGap = 6.0f;
+    return std::min(0.85f * kCardW, (width - kGap * static_cast<float>(columns + 1)) / static_cast<float>(columns));
+}
+
+int cardCount(const InstrumentView& view) {
+    int cards = 0;
+    for (int i = 0; i < view.nodeCount; ++i)
+        cards += isCard(view.nodes[static_cast<std::size_t>(i)].type) ? 1 : 0;
+    return cards;
+}
 
 float settingValue(const NodeView& node, int param) {
     const auto& params = nodeInfo(node.type).params;
@@ -206,7 +231,28 @@ void InstrumentVisual::buildBarTables() {
 
 // --- Drawing ------------------------------------------------------------------------------------
 
-void InstrumentVisual::draw(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds) {
+InstrumentVisual::Zones InstrumentVisual::zones(const InstrumentView& view, Rect area, bool side) {
+    constexpr float kLabel = 22.0f, kGap = 6.0f;
+    const int cards = cardCount(view);
+    const int columns = std::min(cards, 3);
+    const int rows = columns > 0 ? (cards + columns - 1) / columns : 0;
+    const float cellW = columns > 0 ? cardWidth(area.w, columns) : 0.0f;
+    const float cellH = cellW * kCardH / kCardW;
+    const float band = rows > 0 ? static_cast<float>(rows) * (cellH + kGap) + kGap : 0.0f;
+    Zones z;
+    const Rect top{area.x, area.y + kLabel, area.w, area.h - kLabel - band};
+    z.main = top;
+    if (side) {
+        const float w = 0.38f * top.w;
+        z.side = {top.x + top.w - w, top.y, w, top.h};
+        z.main.w -= w;
+    }
+    z.cards = {area.x, area.y + area.h - band, area.w, band};
+    return z;
+}
+
+void InstrumentVisual::draw(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds,
+                            Rect area) {
     const float dt = lastSeconds_ < 0.0 ? 0.0f : static_cast<float>(std::clamp(seconds - lastSeconds_, 0.0, 0.1));
     lastSeconds_ = seconds;
     if (view.hits != hits_) {
@@ -231,19 +277,20 @@ void InstrumentVisual::draw(Canvas& canvas, const InstrumentView& view, const To
     }
 
     if (view.pad < 0) {
-        canvas.text({kWidth / 2.0f, kHeight / 2.0f}, 60.0f, {0.5f, 0.5f, 0.5f, 1.0f}, "main");
-        canvas.text({kWidth / 2.0f, kHeight * 0.66f}, 20.0f, {0.35f, 0.35f, 0.35f, 1.0f}, "strike a pad");
+        const Vec2 c = area.centre();
+        canvas.text(c, 48.0f, {0.5f, 0.5f, 0.5f, 1.0f}, "main");
+        canvas.text(c + Vec2{0.0f, 0.16f * area.h}, 18.0f, {0.35f, 0.35f, 0.35f, 1.0f}, "strike a pad");
         return;
     }
     char label[16];
     std::snprintf(label, sizeof(label), "PAD %d", view.pad + 1);
-    canvas.text({40.0f, 18.0f}, 16.0f, {0.55f, 0.55f, 0.55f, 1.0f}, label);
+    canvas.text({area.x + 34.0f, area.y + 14.0f}, 16.0f, {0.55f, 0.55f, 0.55f, 1.0f}, label);
 
     if (view.synth) {
         track(view, seconds, dt);
-        drawSynth(canvas, view, touch, seconds, dt);
+        drawSynth(canvas, view, touch, seconds, dt, area);
     } else {
-        drawSample(canvas, view, touch, seconds);
+        drawSample(canvas, view, touch, seconds, area);
     }
 }
 
@@ -383,18 +430,30 @@ Vec2 InstrumentVisual::stripPoint(const InstrumentView& view, const Layout& layo
     return layout.centre + layout.axis * (placeOf(view, position) * layout.stripScale);
 }
 
-void InstrumentVisual::drawSynth(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds,
-                                 float dt) {
-    if (view.jingles.id != 0) {
-        drawTambourine(canvas, view, touch, seconds, dt);
-        return;
-    }
+void InstrumentVisual::drawSynth(Canvas& screen, const InstrumentView& view, const TouchPadState* touch, double seconds,
+                                 float dt, Rect area) {
     const BodyView* body = view.bodyCount > 0 ? &view.bodies[0] : nullptr;
     const NodeView* bodyNode = body != nullptr ? view.node(body->id) : nullptr;
     const NodeView* stop = nullptr; // on the body
     for (int i = 0; i < view.nodeCount && body != nullptr; ++i)
         if (const NodeView& n = view.nodes[static_cast<std::size_t>(i)]; n.type == NodeType::Stop && n.touches == body->id)
             stop = &n;
+    const bool cymbal = body != nullptr && body->type == NodeType::Cymbal;
+    const BodyView* front = nullptr; // a kick's front head: a second Head that hears the first
+    if (body != nullptr && body->type == NodeType::Head && view.bodyCount > 1 && view.bodies[1].type == NodeType::Head)
+        if (const NodeView* f = view.node(view.bodies[1].id); f != nullptr && f->hears == body->id)
+            front = &view.bodies[1];
+    const bool tambourine = view.jingles.id != 0;
+    const Zones z = zones(view, area, tambourine || (stop != nullptr && cymbal) || front != nullptr);
+    TransformCanvas canvas(screen, kMainZone, z.main);
+    TransformCanvas sideCanvas(screen, kSideZone, z.side);
+    canvas.setSmallestText(kSmallestText);
+    sideCanvas.setSmallestText(kSmallestText);
+    drawCards(screen, view, seconds, z.cards);
+    if (tambourine) {
+        drawTambourine(canvas, sideCanvas, view, touch, seconds, dt);
+        return;
+    }
     const NodeView* sideNode = firstOfType(view, NodeType::Side);
     const float shift = sideNode != nullptr ? 14.0f * sideNode->control[0] : 0.0f;
 
@@ -459,12 +518,10 @@ void InstrumentVisual::drawSynth(Canvas& canvas, const InstrumentView& view, con
     drawPressure(canvas, view, layout);
     drawStrikes(canvas, view, layout, seconds);
     drawNoise(canvas, view, dt);
-    drawCards(canvas, view, seconds);
     if (stop != nullptr && layout.cymbal)
-        drawHiHatSide(canvas, view, *body, *stop, touch, 30.0f, cardsTop(view) - 14.0f);
-    if (body != nullptr && body->type == NodeType::Head && view.bodyCount > 1 && view.bodies[1].type == NodeType::Head)
-        if (const NodeView* front = view.node(view.bodies[1].id); front != nullptr && front->hears == body->id)
-            drawKickSide(canvas, view, *body, view.bodies[1], layout, seconds, 30.0f, cardsTop(view) - 14.0f);
+        drawHiHatSide(sideCanvas, view, *body, *stop, touch, kSideTop, kSideBottom);
+    if (front != nullptr)
+        drawKickSide(sideCanvas, view, *body, *front, layout, seconds, kSideTop, kSideBottom);
 }
 
 void InstrumentVisual::drawHead(Canvas& canvas, const InstrumentView& view, const BodyView& body, const Layout& layout) {
@@ -1012,8 +1069,8 @@ void InstrumentVisual::drawKickSide(Canvas& canvas, const InstrumentView& view, 
 }
 
 // A tambourine from above: the skin or the open ring, the frame, its slots and jingles, the hand.
-void InstrumentVisual::drawTambourine(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch,
-                                      double seconds, float dt) {
+void InstrumentVisual::drawTambourine(Canvas& canvas, Canvas& sideCanvas, const InstrumentView& view,
+                                      const TouchPadState* touch, double seconds, float dt) {
     const JinglesView& j = view.jingles;
     const BodyView* body = view.bodyCount > 0 ? &view.bodies[0] : nullptr;
     const NodeView* bodyNode = body != nullptr ? view.node(body->id) : nullptr;
@@ -1120,8 +1177,7 @@ void InstrumentVisual::drawTambourine(Canvas& canvas, const InstrumentView& view
         canvas.circle(grip, 34.0f * scale + 10.0f * j.choke, withAlpha(kChokeColour, 0.8f * j.choke), 2.0f);
 
     drawStrikes(canvas, view, layout, seconds);
-    drawCards(canvas, view, seconds);
-    drawTambourineSide(canvas, view, touch, seconds, 30.0f, cardsTop(view) - 14.0f);
+    drawTambourineSide(sideCanvas, view, touch, seconds, kSideTop, kSideBottom);
 }
 
 // The tambourine from the side, between y `top` and `bottom` on the right of the screen. Its axis
@@ -1248,21 +1304,6 @@ void InstrumentVisual::drawTambourineSide(Canvas& canvas, const InstrumentView& 
     canvas.disc({cx + std::clamp(side, -1.0f, 1.0f) * 0.5f * (gx1 - gx0), gy}, 5.0f, hsv(0.5f, 0.7f, 1.0f));
 }
 
-float InstrumentVisual::cardsTop(const InstrumentView& view) const {
-    int cards = 0;
-    for (int i = 0; i < view.nodeCount; ++i) {
-        const NodeType type = view.nodes[static_cast<std::size_t>(i)].type;
-        if (type == NodeType::Filter || type == NodeType::Drive || type == NodeType::Output || type == NodeType::Lfo ||
-            type == NodeType::Envelope || type == NodeType::Random)
-            ++cards;
-    }
-    if (cards == 0)
-        return kHeight;
-    const float gap = 10.0f;
-    const float h = std::min(86.0f, (kHeight - 50.0f) / static_cast<float>(cards) - gap);
-    return kHeight - 16.0f - (h + gap) * static_cast<float>(cards) + gap;
-}
-
 void InstrumentVisual::drawHand(Canvas& canvas, const InstrumentView& view, const NodeView& hand, const Layout& layout) {
     const bool force = hand.type == NodeType::ForceInput;
     const float position = settingValue(hand, force ? int{param::force::Position} : int{param::hand::Position});
@@ -1383,23 +1424,31 @@ void InstrumentVisual::drawNoise(Canvas& canvas, const InstrumentView& view, flo
     sparks_.erase(std::remove_if(sparks_.begin(), sparks_.end(), [](const Spark& s) { return s.life <= 0.0f; }), sparks_.end());
 }
 
-void InstrumentVisual::drawCards(Canvas& canvas, const InstrumentView& view, double seconds) {
+// The cards in a row (or rows of up to 3) across `band`, each drawn at full size and fitted into its cell.
+void InstrumentVisual::drawCards(Canvas& screen, const InstrumentView& view, double seconds, Rect row) {
     (void)seconds;
     std::vector<const NodeView*> cards;
-    for (int i = 0; i < view.nodeCount; ++i) {
-        const NodeType type = view.nodes[static_cast<std::size_t>(i)].type;
-        if (type == NodeType::Filter || type == NodeType::Drive || type == NodeType::Output || type == NodeType::Lfo ||
-            type == NodeType::Envelope || type == NodeType::Random)
+    for (int i = 0; i < view.nodeCount; ++i)
+        if (isCard(view.nodes[static_cast<std::size_t>(i)].type))
             cards.push_back(&view.nodes[static_cast<std::size_t>(i)]);
-    }
-    if (cards.empty())
+    if (cards.empty() || row.h <= 0.0f)
         return;
-    const float gap = 10.0f;
-    const float h = std::min(86.0f, (kHeight - 50.0f) / static_cast<float>(cards.size()) - gap);
-    float y = kHeight - 16.0f - (h + gap) * static_cast<float>(cards.size()) + gap;
-    for (const NodeView* card : cards) {
+    constexpr float kGap = 6.0f;
+    const int columns = std::min(static_cast<int>(cards.size()), 3);
+    const float cellW = cardWidth(row.w, columns);
+    const float cellH = cellW * kCardH / kCardW;
+    for (std::size_t k = 0; k < cards.size(); ++k) {
+        const NodeView* card = cards[k];
+        const int column = static_cast<int>(k) % columns, line = static_cast<int>(k) / columns;
+        const int inLine = std::min(columns, static_cast<int>(cards.size()) - line * columns); // the last line may be short
+        const float left = row.x + (row.w - static_cast<float>(inLine) * (cellW + kGap) + kGap) / 2.0f; // centred
+        const Rect cell{left + static_cast<float>(column) * (cellW + kGap), row.y + kGap + static_cast<float>(line) * (cellH + kGap),
+                        cellW, cellH};
+        TransformCanvas canvas(screen, Rect{0.0f, 0.0f, kCardW, kCardH}, cell);
+        canvas.setSmallestText(kSmallestText);
+        const float h = kCardH, y = 0.0f;
         const float glow = brightness(card->level, 0.5f);
-        const float x = kCardX;
+        const float x = 0.0f;
         const float graphX = x + 70.0f, graphW = kCardW - 82.0f;
         const float graphY = y + 10.0f, graphH = h - 20.0f;
         auto graph = [&](float u, float v) { return Vec2{graphX + u * graphW, graphY + (1.0f - v) * graphH}; };
@@ -1479,14 +1528,15 @@ void InstrumentVisual::drawCards(Canvas& canvas, const InstrumentView& view, dou
         if (!curve.empty())
             canvas.polyline(curve, colour, 2.0f, false);
         canvas.text({x + 36.0f, y + h / 2.0f}, 15.0f, {0.75f, 0.75f, 0.75f, 1.0f}, name);
-        y += h + gap;
     }
 }
 
 // --- Sample pads --------------------------------------------------------------------------------
 
-void InstrumentVisual::drawSample(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds) {
+void InstrumentVisual::drawSample(Canvas& screen, const InstrumentView& view, const TouchPadState* touch, double seconds,
+                                  Rect area) {
     (void)view;
+    TransformCanvas canvas(screen, kSampleZone, {area.x, area.y + 22.0f, area.w, area.h - 22.0f});
     const float side = touch != nullptr ? touch->side : 0.0f;
     const bool held = touch != nullptr && touch->held;
     const float pressure = held ? touch->pressure : 0.0f;

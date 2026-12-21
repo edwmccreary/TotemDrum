@@ -34,6 +34,18 @@ static_assert(hal::kNumTouchPads == kNumPads && hal::kNumPadButtons == kNumPads)
 DrumMachine::DrumMachine(hal::ControlSurface& surface) : surface_(surface), bank_(engine_) {
     for (int pad = 0; pad < kNumPads; ++pad)
         routed_[static_cast<std::size_t>(pad)] = lastStriker_[static_cast<std::size_t>(pad)] = pad;
+
+    // The room as RoomSettings has it, and every pad in it: an arc 2 m in front of the listener.
+    for (int p = 0; p < kNumRoomParams; ++p)
+        send(cmd::setRoomParam(static_cast<RoomParam>(p), roomParamValue(room_, static_cast<RoomParam>(p))));
+    for (int pad = 0; pad < kNumPads; ++pad) {
+        constexpr float kDegrees = 3.14159265f / 180.0f;
+        const float angle = (-52.5f + 15.0f * static_cast<float>(pad)) * kDegrees;
+        setPadParam(pad, PadParam::RoomX, room_.listener.x + 2.0f * std::sin(angle));
+        setPadParam(pad, PadParam::RoomY, room_.listener.y + 2.0f * std::cos(angle));
+        setPadParam(pad, PadParam::RoomZ, 0.9f);
+        setPadParam(pad, PadParam::InRoom, 1.0f);
+    }
 }
 
 DrumMachine::~DrumMachine() {
@@ -81,6 +93,8 @@ void DrumMachine::update() {
         else
             std::fprintf(stderr, "Audio: %s (trying again)\n", error.c_str());
     }
+
+    updateListening();
 
     controlEvents_.clear();
     surface_.poll(controlEvents_);
@@ -222,8 +236,10 @@ void DrumMachine::setParameterValue(int pad, const LevelTarget& target, float no
         float value = padParamRange(target.padParam).toValue(normalised);
         if (target.padParam == PadParam::Tune || target.padParam == PadParam::ChokeGroup)
             value = std::round(value);
-        if (target.padParam == PadParam::PlayMode)
+        if (target.padParam == PadParam::PlayMode || target.padParam == PadParam::InRoom)
             value = normalised >= 0.5f ? 1.0f : 0.0f;
+        if (target.padParam == PadParam::RoomX || target.padParam == PadParam::RoomY || target.padParam == PadParam::RoomZ)
+            value = std::round(value * 20.0f) / 20.0f; // 5 cm steps
         setPadParam(pad, target.padParam, value);
         return;
     }
@@ -297,6 +313,8 @@ void DrumMachine::setFunctionMode(FunctionMode mode) {
     if (mode == FunctionMode::Pitch || mode == mode_)
         return;
     releaseAllPads(); // what the pads play changes
+    if (mode_ == FunctionMode::Edit && editPad_ >= 0)
+        send(cmd::pinView(editPad_, false)); // the picture follows what is played again
     mode_ = mode;
     controlledPad_ = -1;
     editPad_ = -1;
@@ -329,6 +347,32 @@ void DrumMachine::selectEditPad(int pad) {
         return;
     editPad_ = pad;
     editPage_ = 0;
+    if (mode_ == FunctionMode::Edit)
+        send(cmd::pinView(std::max(pad, 0), pad >= 0)); // the picture shows the pad being edited
+}
+
+// --- Room ---------------------------------------------------------------------------------------
+
+void DrumMachine::setRoomParam(RoomParam param, float value) {
+    if (param == RoomParam::Headphones)
+        return;
+    applyRoomParam(room_, param, value);
+    send(cmd::setRoomParam(param, roomParamValue(room_, param)));
+}
+
+void DrumMachine::setListening(Listening listening) {
+    listening_ = listening;
+    updateListening();
+}
+
+void DrumMachine::updateListening() {
+    const bool headphones = listening_ == Listening::Automatic
+                                ? audio_.isOpen() && audio_.outputKind() == platform::OutputKind::Headphones
+                                : listening_ == Listening::Headphones;
+    if (headphones == room_.headphones)
+        return;
+    room_.headphones = headphones;
+    send(cmd::setRoomParam(RoomParam::Headphones, headphones ? 1.0f : 0.0f));
 }
 
 void DrumMachine::openEditPage(int page) {
@@ -349,12 +393,16 @@ ScreenView DrumMachine::screen() const {
     view.mode = functionMode();
     view.text = functionModeName(view.mode);
     switch (view.mode) {
-    case FunctionMode::Main: view.instrument = true; break;
+    case FunctionMode::Main:
+        view.instrument = true;
+        view.room = true;
+        break;
     case FunctionMode::PadControl:
         view.hint = controlledPad_ < 0 ? "press a pad button to choose a pad"
                                        : "pad " + std::to_string(controlledPad_ + 1);
         break;
     case FunctionMode::Edit: {
+        view.instrument = true;
         if (editPad_ < 0) {
             view.hint = "press a pad button to choose a pad";
             break;
@@ -861,6 +909,9 @@ void DrumMachine::handleEngineEvent(const EngineEvent& e) {
         break;
     case EventType::PadTriggered:
         if (e.pad < kNumPads) {
+            PadHit& hit = padHits_[e.pad];
+            ++hit.count;
+            hit.velocity = e.value;
             surface_.setLed(static_cast<std::uint16_t>(ids::kLedPadBase + e.pad), kLedPadColour);
             ledOffAt_[e.pad + 1u] = now + kLedFlash;
             ledLit_[e.pad + 1u] = true;

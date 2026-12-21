@@ -64,6 +64,7 @@ public:
     bool isOpen() const;
     std::string apiName() const;
     std::string deviceName() const;
+    OutputKind outputKind() const; // of the open device: headphones, a display, ...
     double sampleRate() const;
     unsigned bufferFrames() const;
     double latencyMs() const;        // as reported by the driver

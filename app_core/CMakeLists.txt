@@ -5,6 +5,7 @@ add_library(totem_app_core STATIC
     src/DrumMachine.cpp
     src/InstrumentVisual.cpp
     src/PadParameters.cpp
+    src/RoomVisual.cpp
     src/TakeRecorder.cpp)
 add_library(totem::app_core ALIAS totem_app_core)
 

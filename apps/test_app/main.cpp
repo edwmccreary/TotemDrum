@@ -170,6 +170,68 @@ void drawTouchPads(const app::DrumMachine& machine) {
 }
 
 // Temporary status / test panel.
+// The Main tab: settings for the whole machine. The room the pads are heard in, where the listener
+// and the origin point are, and how it is heard.
+void drawMain(app::DrumMachine& machine) {
+    const RoomSettings& room = machine.roomSettings();
+    const float width = ImGui::GetFontSize() * 14.0f;
+    auto slider = [&](RoomParam param, const char* format) {
+        const RoomParamRange range = roomParamRange(param);
+        float value = roomParamValue(room, param);
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::SliderFloat(roomParamName(param), &value, range.min, range.max, format))
+            machine.setRoomParam(param, value);
+    };
+
+    ImGui::SeparatorText("Room");
+    slider(RoomParam::Width, "%.1f m");
+    slider(RoomParam::Depth, "%.1f m");
+    slider(RoomParam::Height, "%.1f m");
+    slider(RoomParam::Bounce, "%.2f");
+    ImGui::SameLine();
+    ImGui::TextDisabled("(dead .. very live walls)");
+    slider(RoomParam::Tone, "%.2f");
+    ImGui::SameLine();
+    ImGui::TextDisabled("(soft, dark .. hard, bright walls)");
+    ImGui::Text("Echo dies away in %.2f s", room::decaySeconds(room));
+
+    ImGui::SeparatorText("Listener (from the origin)");
+    slider(RoomParam::ListenerX, "%+.2f m");
+    slider(RoomParam::ListenerY, "%+.2f m");
+    slider(RoomParam::ListenerZ, "%+.2f m");
+    slider(RoomParam::Facing, "%+.0f deg");
+    ImGui::SameLine();
+    ImGui::TextDisabled("(0 = facing the front wall)");
+
+    ImGui::SeparatorText("Origin (from the middle of the floor)");
+    ImGui::TextDisabled("The listener and every pad stand relative to it: moving it moves them all.");
+    slider(RoomParam::OriginX, "%+.2f m");
+    slider(RoomParam::OriginY, "%+.2f m");
+    slider(RoomParam::OriginZ, "%+.2f m");
+    if (ImGui::Button("Back to the middle of the floor")) {
+        machine.setRoomParam(RoomParam::OriginX, 0.0f);
+        machine.setRoomParam(RoomParam::OriginY, 0.0f);
+        machine.setRoomParam(RoomParam::OriginZ, 0.0f);
+    }
+    bool outside = room.allowOutside;
+    if (ImGui::Checkbox("Allow outside (off: points outside the walls are kept just inside)", &outside))
+        machine.setRoomParam(RoomParam::AllowOutside, outside ? 1.0f : 0.0f);
+
+    ImGui::SeparatorText("Listening");
+    static constexpr const char* kNames[] = {"Automatic (follows the output)", "Headphones", "Speakers"};
+    int listening = static_cast<int>(machine.listening());
+    ImGui::SetNextItemWidth(width);
+    if (ImGui::Combo("Heard with", &listening, kNames, 3))
+        machine.setListening(static_cast<app::Listening>(listening));
+    ImGui::TextDisabled(room.headphones ? "Now: headphones, through a modelled head (3D: front, back, above)"
+                                        : "Now: speakers, panned left to right");
+
+    ImGui::SeparatorText("Metronome");
+    bool metronome = machine.metronomeInPlayback();
+    if (ImGui::Checkbox("Metronome during playback (always on when recording)", &metronome))
+        machine.setMetronomeInPlayback(metronome);
+}
+
 void drawPanel(app::DrumMachine& machine, hal::SimControlSurface& surface, int countInBeat,
                testapp::InstrumentPanel& instruments) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -197,13 +259,14 @@ void drawPanel(app::DrumMachine& machine, hal::SimControlSurface& surface, int c
     ImGui::Text("Position %lld.%lld.%02lld   Tempo %.0f BPM", static_cast<long long>(tick / ticksPerBar + 1),
                 static_cast<long long>(tick % ticksPerBar / kInternalPpqn + 1),
                 static_cast<long long>(tick % kInternalPpqn), machine.tempo());
-    bool metronome = machine.metronomeInPlayback();
-    if (ImGui::Checkbox("Metronome during playback (always on when recording)", &metronome))
-        machine.setMetronomeInPlayback(metronome);
 
     if (!ImGui::BeginTabBar("tabs")) {
         ImGui::End();
         return;
+    }
+    if (ImGui::BeginTabItem("Main")) {
+        drawMain(machine);
+        ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Sounds")) {
         ImGui::Text("Mode: %s     F1 (Num 1) note repeat: %s", app::functionModeName(machine.functionMode()),

@@ -30,19 +30,27 @@ constexpr const char* functionModeName(FunctionMode mode) {
 // The 800 x 480 touch display, as plain data: each app draws it its own way.
 inline constexpr int kScreenWidth = 800;
 inline constexpr int kScreenHeight = 480;
+// In main and edit mode it is split down the middle: the instrument on the left, the room (main)
+// or the settings (edit) on the right.
+inline constexpr int kSplitX = kScreenWidth / 2;
 
 struct ScreenView {
     FunctionMode mode = FunctionMode::Main;
 
-    // Main: a live picture of the instrument on the pad struck last. Each app draws it with
-    // InstrumentVisual, from DrumMachine::instrumentView().
+    // Main and edit: the left half is a live picture of the instrument on the pad struck last (in
+    // edit mode, the pad being edited). Each app draws it with InstrumentVisual, from
+    // DrumMachine::instrumentView().
     bool instrument = false;
+    // Main: the right half is the room the pads are heard in, drawn with RoomVisual.
+    bool room = false;
 
-    // Most other modes, for now: text in the middle of a black screen.
+    // Other modes, for now: text in the middle of a black screen (with `instrument`, in the middle
+    // of the right half).
     std::string text;
     std::string hint; // smaller, under it; may be empty
 
-    // Edit mode with a page open: a 2 x 4 grid, one cell per touch pad (pads 1-4 on top).
+    // Edit mode with a page open: in the right half, a 2 x 4 grid, one cell per touch pad (pads 1-4
+    // on top).
     bool grid = false;
     struct Cell {
         bool used = false;

@@ -134,7 +134,7 @@ PadControls PercussionSynth::currentControls(const Pad& p) noexcept {
     return c;
 }
 
-void PercussionSynth::render(float* outL, float* outR, int numFrames) noexcept {
+void PercussionSynth::render(float* outL, float* outR, int numFrames, Room* room) noexcept {
     constexpr int kChunk = 64;
     const auto slide = static_cast<float>(std::exp(-1.0 / (kTailSeconds * sampleRate_)));
     for (Pad& p : pads_) {
@@ -158,6 +158,10 @@ void PercussionSynth::render(float* outL, float* outR, int numFrames) noexcept {
         params.semitones = settings.tuneSemitones + p.notePitch - kDefaultPitch;
         params.gain = settings.gain;
         params.pan = settings.pan;
+        params.room = settings.inRoom; // centred: the room places it
+        float* bus = room != nullptr ? room->bus(static_cast<int>(&p - pads_.data())) : nullptr;
+        float* toL = bus != nullptr ? bus : outL;
+        float* toR = bus != nullptr ? bus : outR;
         for (int done = 0; done < numFrames;) {
             const int frames = std::min(kChunk, numFrames - done);
             std::array<float, kChunk> l{};
@@ -169,8 +173,8 @@ void PercussionSynth::render(float* outL, float* outR, int numFrames) noexcept {
                 p.lastR = r[index(frames - 1)];
             }
             for (int i = 0; i < frames; ++i) {
-                outL[done + i] += l[index(i)] + p.tailL;
-                outR[done + i] += r[index(i)] + p.tailR;
+                toL[done + i] += l[index(i)] + p.tailL;
+                toR[done + i] += r[index(i)] + p.tailR;
                 p.tailL *= slide;
                 p.tailR *= slide;
             }

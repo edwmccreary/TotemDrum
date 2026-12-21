@@ -5,6 +5,7 @@ add_executable(totem_tests
     test_instrument_view.cpp
     test_pad_playing.cpp
     test_recording.cpp
+    test_room.cpp
     test_sample_bank.cpp
     test_sequencer.cpp
     test_spsc_queue.cpp

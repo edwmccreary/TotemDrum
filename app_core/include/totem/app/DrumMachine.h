@@ -59,6 +59,13 @@ struct TouchPadState {
     std::chrono::steady_clock::time_point struckAt{};
 };
 
+// How the room is heard (see Room.h): a modelled head for headphones, or panned for speakers.
+enum class Listening {
+    Automatic,  // headphones when the output is headphones, else speakers
+    Headphones,
+    Speakers,
+};
+
 // The complete drum machine minus its screen: engine + audio + MIDI + front panel.
 // Both apps create one of these and differ only in the ControlSurface and UI they attach.
 //
@@ -106,12 +113,28 @@ public:
     float parameterValue(int pad, const LevelTarget& target) const;
     void setParameterValue(int pad, const LevelTarget& target, float normalised);
 
+    // The room the pads are heard in (see Room.h): its size and walls, the origin point and the
+    // listener. Each pad stands in it by its own settings (PadParam::InRoom and RoomX/Y/Z, relative
+    // to the origin point); a pad that isn't in the room is heard dry, with its Pan. At first every
+    // pad stands in the room, in an arc in front of the listener.
+    const RoomSettings& roomSettings() const { return room_; }
+    void setRoomParam(RoomParam param, float value); // RoomParam::Headphones comes from setListening()
+    Listening listening() const { return listening_; }
+    void setListening(Listening listening);
+    // How often each pad has sounded, and how hard the last time: for drawing the room.
+    struct PadHit {
+        std::uint32_t count = 0;
+        float velocity = 0.0f;
+    };
+    const std::array<PadHit, kNumPads>& padHits() const { return padHits_; }
+
     // Function modes (F2, F3, F4, F5; see Screen.h). Turning one on turns the others off.
     FunctionMode functionMode() const;
     FunctionMode toggledMode() const { return mode_; } // the same, but ignoring F3
     void setFunctionMode(FunctionMode mode); // Main, PadControl, Edit or Sequence
     ScreenView screen() const;               // what the touch display shows
-    // What the pad struck last is doing, for the main screen's picture (see InstrumentVisual).
+    // What the pad struck last is doing, for the main screen's picture (see InstrumentVisual). In
+    // edit mode, the pad being edited, whatever is played.
     const InstrumentView& instrumentView() const { return instrumentView_; }
     bool padButtonLit(int pad) const;        // free play; in pad control and edit: what is chosen
 
@@ -213,6 +236,7 @@ private:
     void publishSong();
     void retireSongs();
     void sendRepeat(int pad);
+    void updateListening();
 
     using SteadyClock = std::chrono::steady_clock;
 
@@ -237,6 +261,9 @@ private:
     std::vector<RetiredProgram> retiredPrograms_;
     std::chrono::steady_clock::time_point lastPatchPublish_{};
     std::array<PadSettings, kNumPads> padSettings_{};
+    RoomSettings room_;
+    Listening listening_ = Listening::Automatic;
+    std::array<PadHit, kNumPads> padHits_{};
     InstrumentView instrumentView_;
     bool noteRepeat_ = false;
     bool settingPitch_ = false; // F3 is held

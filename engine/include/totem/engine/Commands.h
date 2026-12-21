@@ -3,6 +3,7 @@
 #include "totem/engine/Clock.h"
 #include "totem/engine/Instrument.h"
 #include "totem/engine/PadSettings.h"
+#include "totem/engine/Room.h"
 
 #include <cstdint>
 
@@ -24,6 +25,8 @@ enum class CommandType : std::uint8_t {
     SetPadProgram, // pad, program: play this instead of the sample (nullptr = the sample again)
     SetPadParam,  // pad, param, value
     SetPadLevelTarget, // pad, target: what kLevelControl changes on that pad
+    SetRoomParam, // roomParam, value (see Room.h)
+    PinView,      // pad, value: 1 = the instrument picture shows this pad, whatever is played; 0 = the pad struck last again
     SetTempo,     // value = BPM (internal clock)
     SetClockSource,
     SetSong,      // song (the audio thread plays it from now on; the sender retires the old one)
@@ -49,6 +52,7 @@ struct Command {
     std::uint8_t pad = 0;
     std::uint8_t control = 0;
     PadParam param{};
+    RoomParam roomParam{};
     LevelTarget target{};
     ClockSource clockSource{};
     float value = 0.0f;
@@ -117,6 +121,18 @@ inline Command setPadParam(int pad, PadParam param, float value) {
     c.pad = static_cast<std::uint8_t>(pad);
     c.param = param;
     c.value = value;
+    return c;
+}
+inline Command setRoomParam(RoomParam param, float value) {
+    Command c = make(CommandType::SetRoomParam);
+    c.roomParam = param;
+    c.value = value;
+    return c;
+}
+inline Command pinView(int pad, bool pinned) {
+    Command c = make(CommandType::PinView);
+    c.pad = static_cast<std::uint8_t>(pad);
+    c.value = pinned ? 1.0f : 0.0f;
     return c;
 }
 inline Command setTempo(double bpm) {

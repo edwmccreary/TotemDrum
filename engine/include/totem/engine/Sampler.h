@@ -3,6 +3,7 @@
 #include "totem/engine/Config.h"
 #include "totem/engine/Instrument.h"
 #include "totem/engine/PadSettings.h"
+#include "totem/engine/Room.h"
 #include "totem/engine/Sample.h"
 #include "totem/engine/Voice.h"
 
@@ -32,7 +33,9 @@ public:
     // Releases every voice of a pad that came from `source`, whatever its pitch.
     void releasePad(int pad, NoteSource source) noexcept;
 
-    void render(float* outL, float* outR, int numFrames) noexcept override;
+    void render(float* outL, float* outR, int numFrames) noexcept override { render(outL, outR, numFrames, nullptr); }
+    // Pads in the room go to their bus in `room` instead (nullptr = every pad to outL/outR).
+    void render(float* outL, float* outR, int numFrames, Room* room) noexcept;
     void fadeOutAll(int samples) noexcept override;
     void killAll() noexcept override;
     int activeVoiceCount() const noexcept override;

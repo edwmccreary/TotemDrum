@@ -116,6 +116,31 @@ These are calculated, not copied from recordings: change them by ear.
 | `engine/src/synth/Jingles.cpp` | Jingles |
 | `engine/src/synth/Nodes.cpp` | All other nodes |
 | `engine/src/synth/Presets.cpp` | Hand drum, marimba, tabla dayan and bayan, rock and jazz kicks, snare, hi-hat, tambourines |
+| `engine/Room.h`, `engine/src/Room.cpp` | The room the pads are heard in: where things stand, the echo paths, the sound |
+
+## The room
+
+Each pad either stands in the room or is dry. A dry pad goes to the mix as before, panned by its Pan. A pad in the room
+sends its sound, unpanned (the Output node's Pan is ignored too), to its own bus, and `Room` renders it:
+
+* **Straight and off each wall.** Seven paths per pad: straight, and one off each of the six walls (the image-source
+  method: an echo seems to come from the pad's mirror image in that wall). Each is delayed by its length at 343 m/s,
+  quieter with the distance (1/r, nothing closer than 0.5 m), an echo also by how much the wall gives back (Bounce),
+  darker the softer the walls (Tone) and the further it went (the air).
+* **The reverb.** A feedback delay network of 8 lines as long as the sound takes to cross the room (its mean free
+  path), losing as much each pass as the walls soak up, so it dies away in the room's echo time (Eyring's formula),
+  and its highs faster the softer the walls. It hears each pad once the sound has crossed the room, as loud as the
+  room's reverberant sound would be.
+* **Headphones.** Each path reaches the two ears through a modelled head (Brown and Duda's): the far ear later
+  (Woodworth's formula, up to 0.66 ms) and in the head's shadow (a shelf that takes out the highs); the straight sound
+  also gets the outer ear's echoes, which move with the height it comes from. From behind it is darker.
+* **Speakers.** Each path is panned (equal power) by where it comes from; from behind it is a little darker.
+* **Through a wall.** With *Allow outside* on, a pad on the other side of the walls from the listener is heard
+  through them: quieter (less through harder walls), muffled, without the echoes.
+* **Moving.** A change of place glides (a delay changes by at most 5 % a sample), so moving things never clicks.
+
+8 pads in the room, all sounding all the time, take 4.2% (speakers) and 4.6% (headphones) of one core on the desktop
+PC; a pad that has been quiet longer than its longest path costs nothing.
 
 An edited patch is compiled on the control thread and swapped in. It takes over the state of the old one, so edits can
 be heard while the instrument rings.

@@ -595,7 +595,7 @@ void OutputNode::adopt(const Node& node) noexcept {
 
 void OutputNode::mix(const Context& c, float* outL, float* outR, float fadeGain, float fadeStep) noexcept {
     const float level = c.pad->gain * std::pow(10.0f, setting(param::output::Level) / 20.0f);
-    const float pan = std::clamp(c.pad->pan + setting(param::output::Pan), -1.0f, 1.0f);
+    const float pan = c.pad->room ? 0.0f : std::clamp(c.pad->pan + setting(param::output::Pan), -1.0f, 1.0f);
     const float angle = (pan + 1.0f) * 0.25f * static_cast<float>(kPi); // equal power, as in Voice
     const float targetL = level * std::cos(angle);
     const float targetR = level * std::sin(angle);

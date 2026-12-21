@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace totem::app {
 
@@ -52,6 +53,57 @@ public:
                       std::span<const std::uint16_t> triangles) = 0;
     // `size` pixels high, centred on `centre`.
     virtual void text(Vec2 centre, float size, Colour colour, const char* text) = 0;
+};
+
+struct Rect {
+    float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+    Vec2 centre() const { return {x + w / 2.0f, y + h / 2.0f}; }
+};
+
+// Draws on another canvas, moved and scaled: a point p lands at offset + p * scale there.
+class TransformCanvas final : public Canvas {
+public:
+    TransformCanvas(Canvas& out, Vec2 offset, float scale) : out_(out), offset_(offset), scale_(scale) {}
+    // `from` (in this canvas's own units) shown as large as fits in `to`, centred there.
+    TransformCanvas(Canvas& out, Rect from, Rect to) : out_(out) {
+        scale_ = std::min(to.w / std::max(from.w, 1e-3f), to.h / std::max(from.h, 1e-3f));
+        offset_ = to.centre() - from.centre() * scale_;
+    }
+
+    float scale() const { return scale_; }
+    void setSmallestText(float pixels) { smallestText_ = pixels; } // text never shrinks below this
+    Vec2 at(Vec2 p) const { return offset_ + p * scale_; }
+
+    void line(Vec2 a, Vec2 b, Colour colour, float width) override { out_.line(at(a), at(b), colour, width * scale_); }
+    void polyline(std::span<const Vec2> points, Colour colour, float width, bool closed) override {
+        out_.polyline(convert(points), colour, width * scale_, closed);
+    }
+    void fill(std::span<const Vec2> points, Colour colour) override { out_.fill(convert(points), colour); }
+    void circle(Vec2 centre, float radius, Colour colour, float width) override {
+        out_.circle(at(centre), radius * scale_, colour, width * scale_);
+    }
+    void disc(Vec2 centre, float radius, Colour colour) override { out_.disc(at(centre), radius * scale_, colour); }
+    void mesh(std::span<const Vec2> points, std::span<const Colour> colours,
+              std::span<const std::uint16_t> triangles) override {
+        out_.mesh(convert(points), colours, triangles);
+    }
+    void text(Vec2 centre, float size, Colour colour, const char* text) override {
+        out_.text(at(centre), std::max(size * scale_, std::min(size, smallestText_)), colour, text);
+    }
+
+private:
+    std::span<const Vec2> convert(std::span<const Vec2> points) {
+        points_.clear();
+        for (const Vec2& p : points)
+            points_.push_back(at(p));
+        return points_;
+    }
+
+    Canvas& out_;
+    Vec2 offset_;
+    float scale_ = 1.0f;
+    float smallestText_ = 0.0f;
+    std::vector<Vec2> points_;
 };
 
 } // namespace totem::app

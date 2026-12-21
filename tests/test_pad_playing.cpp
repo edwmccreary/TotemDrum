@@ -681,7 +681,7 @@ TEST_CASE("Drum machine: edit mode pages, and the strips set the values") {
     CHECK(machine.editPad() == 1);
     CHECK(machine.editPage() == 0);
 
-    // A sample pad: one page of 8.
+    // A sample pad: a page of 8, then where it stands in the room.
     app::ScreenView view = machine.screen();
     REQUIRE(view.grid);
     CHECK(view.cells[0].name == "Pitch");
@@ -701,20 +701,40 @@ TEST_CASE("Drum machine: edit mode pages, and the strips set the values") {
     strip(0, {});
     CHECK(machine.padSettings(0).gain == 1.0f); // pad 1 itself is unchanged
 
+    press(padButton(1)); // page 2: the room
+    CHECK(machine.editPage() == 1);
+    view = machine.screen();
+    CHECK(view.cells[0].name == "In\nroom");
+    CHECK(view.cells[1].name == "Room\nX");
+    CHECK(view.cells[3].name == "Room\nZ");
+    CHECK_FALSE(view.cells[4].used);
+    CHECK(machine.padSettings(1).inRoom); // every pad starts in the room
+    strip(1, {0.75f}); // X: -20..20 m, in 5 cm steps; 3/4 of the way up is well right of the origin
+    const float x = machine.padSettings(1).roomX;
+    CHECK(x > 8.0f);
+    CHECK(x < 16.0f);
+    CHECK(x * 20.0f == doctest::Approx(std::round(x * 20.0f)));
+    strip(1, {});
+    strip(0, {0.1f}); // the bottom half: dry
+    CHECK_FALSE(machine.padSettings(1).inRoom);
+    strip(0, {});
+    press(padButton(0));
+
     // An instrument: its nodes fill the next pages.
     std::string error;
     REQUIRE(machine.setPadPatch(1, makeHandDrum(), error));
     const auto pages = app::parameterPages(machine.padPatch(1));
     CHECK(pages.size() >= 4);
     CHECK(std::all_of(pages.begin(), pages.end(), [](const auto& p) { return !p.empty() && p.size() <= 8; }));
-    press(padButton(1)); // page 2: the head
-    CHECK(machine.editPage() == 1);
+    REQUIRE(pages.size() < 8);
+    press(padButton(2)); // page 3: the head (page 2 is the room)
+    CHECK(machine.editPage() == 2);
     CHECK(machine.screen().cells[0].name == "Head\nPitch");
     strip(1, {0.92f}); // its decay, at the top
-    CHECK(machine.parameterValue(1, pages[1][1].target) == doctest::Approx(1.0f));
+    CHECK(machine.parameterValue(1, pages[2][1].target) == doctest::Approx(1.0f));
     strip(1, {});
     press(padButton(7)); // there is no page 8
-    CHECK(machine.editPage() == 1);
+    CHECK(machine.editPage() == 2);
 
     // Hold F4 and press a pad button: another pad, and edit mode stays on.
     hold(app::ids::kButtonEdit, true);

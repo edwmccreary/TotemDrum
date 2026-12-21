@@ -50,6 +50,7 @@ public:
         float semitones = 0.0f;       // pitch of the pad
         float gain = 1.0f;
         float pan = 0.0f;
+        bool room = false;            // heard in the room: no panning (the Output node's Pan included)
         const float* force = nullptr; // newtons per sample for Force Input nodes, or nullptr
         // One node setting played with a value of its own (normalised 0..1), instead of the edited one.
         std::uint16_t overrideNode = 0;

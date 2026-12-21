@@ -68,15 +68,25 @@ The **Hardware** window represents the front panel and is played with the mouse:
 
 **Function modes.** F2, F4 and F5 turn each other off. The touch display shows the mode.
 
-* **Main (no mode on):** the display shows a live picture of the pad struck last, seen from above. The drum head or
+* **Main (no mode on):** the display is split in two: the instrument on the left, the room on the right.
+
+  *The room* (right) is a wireframe box seen from a fixed corner, above and behind the listener, always as large as
+  fits. Each pad that stands in the room is a numbered dot with a line down to its shadow on the floor, rippling as
+  it sounds; the listener is a head with its nose the way it faces; the origin point is a small cross with its axes.
+  The walls are cool and bright when hard (Tone), warm when soft, more solid the livelier they are (Bounce). For the
+  pad on the left, lines show how its sound reaches the listener, straight and off each of the six walls, and each
+  strike sends a pulse along them in slow motion so the echoes arrive one after another; through a wall, a dashed
+  line. Underneath: the room's size and how long its echo lasts, and the pads heard dry.
+  Full description: `app_core/include/totem/app/RoomVisual.h`.
+
+  *The instrument* (left) is a live picture of the pad struck last, seen from above. The drum head or
   marimba bar is coloured by how each point moves, in slow motion: warm colours (red to yellow) moving up, cool ones
   (violet to cyan) moving down, brighter the faster, black where it is still. The ring around the outside drains as
   the sound dies away. Each strike shows the striker where it lands: its shape and colour show the hardness (round and
   orange = soft, pointed and blue-white = hard), its size the weight, its footprint the width, its trail the speed;
   it bounces off when its damping is low and sinks in, blurred, when it is high, and tilts towards the rim with Edge.
   Resting fingers are soft lavender shapes, pressure a magenta glow, side motion shifts the whole drum. The shell or
-  resonator glows with its own sound, snare wires shimmer, noise throws sparks, and Filter, Drive and Output are cards
-  on the right. A hi-hat shows its bottom cymbal peeking out as far as the cymbals are apart, a lavender rim when they
+  resonator glows with its own sound, snare wires shimmer, noise throws sparks, and Filter, Drive and Output are cards. A hi-hat shows its bottom cymbal peeking out as far as the cymbals are apart, a lavender rim when they
   are pressed together and sparks when they clash; on the right it is drawn from the side, opening and closing, with
   its pedal and a gauge of the pedal part of the strip. A kick is also drawn from the side: the pedal swinging the
   beater in (held against the head while it is buried), both heads bending, the air inside glowing, the port and the
@@ -84,23 +94,41 @@ The **Hardware** window represents the front panel and is played with the mouse:
   glowing as they ring, with rays at each clash and lavender while pressing chokes them; on the right it is drawn from
   the side: the arm moving it, the frame following a little behind, the jingles sliding in their slots, the other hand
   hitting it, the frame's acceleration and a gauge of the pad's side motion. A sample pad shows its touch strip as a box: fingers, pressure
-  as colour, side motion as movement.
+  as colour, side motion as movement. The instrument from the side stands in a column on the right of the left half,
+  and the cards in a row underneath.
   Full description: `app_core/include/totem/app/InstrumentVisual.h`.
 
 * **Pad control (F2):** press a pad button to choose a pad. All 8 touch pads then play that pad, each with its own
   value of one setting. By default it's the pitch: pads 1-8 go up the scale from the root note (both chosen in the
   Test App window). Other settings go from lowest (pad 1) to highest (pad 8). Recorded notes keep their value. The
   pad's own settings don't change, so it sounds as before once F2 is off.
-* **Edit (F4):** press a pad button to choose a pad, then the pad buttons open its pages 1-8. Each page has up to 8
-  settings in a 2 x 4 grid, one per touch pad (pads 1-4 on top). Where your finger touches a strip sets the value: the
-  bottom end is the lowest, the top end the highest. Hold F4 and press a pad button to choose another pad.
+* **Edit (F4):** press a pad button to choose a pad, then the pad buttons open its pages 1-8. The left half shows
+  that pad's instrument (whatever else is played), the right half the page: up to 8 settings in a 2 x 4 grid, one per
+  touch pad (pads 1-4 on top). Where your finger touches a strip sets the value: the bottom end is the lowest, the top
+  end the highest. Page 1 is the pad's own settings (pitch, level, pan, output), page 2 where it stands in the room
+  (in the room or dry, X, Y, Z), then the instrument's parts. Hold F4 and press a pad button to choose another pad.
 
 **Free play and recording.** Hitting a pad that is in free play while recording clears what was recorded on it and
 records it afresh; the pad switches back to sequencer mode.
 
-The **Test App** window has two tabs. *Sounds* sets the scale and root note for pad control, and chooses a sample or an
+The **Test App** window has three tabs. *Main* holds the settings for the whole machine: the room (width, depth and
+height; Bounce, from dead to very live walls; Tone, from soft dark walls to hard bright ones), the listener (X, Y, Z
+from the origin point, and which way it faces), the origin point (X, Y, Z from the middle of the floor), whether
+points may stand outside the walls, how the room is heard (automatic, headphones or speakers) and the metronome.
+*Sounds* sets the scale and root note for pad control, and chooses a sample or an
 instrument (hand drum, marimba, tabla dayan and bayan, rock and jazz kicks, snare, hi-hat, four tambourines) for each pad, with sliders for its settings and
-links. **Hi-hat:** the lowest third of its strip (shaded on the panel) is the pedal: no finger there is open, a finger
+links, and where the pad stands in the room (or dry).
+
+**The room.** Every pad starts in the room, in an arc 2 m in front of the listener. Positions are in metres: X to the
+right, Y towards the front wall, Z up. The origin point is set from the middle of the floor, and the listener and the
+pads from the origin point, so moving the origin moves them all, and a resized room keeps the origin where it was
+relative to the middle of the floor. A pad's sound reaches the listener straight and off each of the six walls,
+delayed and quieter with the distance, the echoes darker the softer the walls; the reverb of the whole room follows,
+as long as the room's size and walls make it. With headphones it is heard through a modelled head (the far ear
+later and in the head's shadow, the outer ear's echoes): sounds come from the left or right, in front or behind,
+above or below. On speakers each path is panned. With *Allow outside* off, a point beyond the walls is heard and
+drawn just inside them; on, it is heard through the wall, quieter and muffled. A pad that is dry goes straight to
+the mix with its Pan. **Hi-hat:** the lowest third of its strip (shaded on the panel) is the pedal: no finger there is open, a finger
 at the top of the third lets the cymbals just touch (half open, they sizzle), lower presses them shut, and landing
 quickly on it makes the "chick". The rest of the strip is the cymbal, from the bell to the edge. With the keyboard the
 bottom key holds the pedal shut while the middle and top keys play. **Tambourine** (headed or headless, one or two rows

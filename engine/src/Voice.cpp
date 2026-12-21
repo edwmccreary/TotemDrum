@@ -30,7 +30,7 @@ void Voice::start(const StartParams& p) noexcept {
     const float velocity = std::clamp(p.velocity, 0.0f, 1.0f);
     const float velocityGain = 1.0f - s.velocitySensitivity + s.velocitySensitivity * velocity;
     const float level = s.gain * velocityGain;
-    const double angle = (s.pan + 1.0) * 0.25 * kPi; // equal-power pan
+    const double angle = ((s.inRoom ? 0.0 : s.pan) + 1.0) * 0.25 * kPi; // equal-power pan; the room places it
     gainL_ = static_cast<float>(level * std::cos(angle));
     gainR_ = static_cast<float>(level * std::sin(angle));
 

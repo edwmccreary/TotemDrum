@@ -22,8 +22,9 @@ inline constexpr std::size_t kMaxParameterPages = 8; // one for each pad button
 using ParameterPage = std::vector<PadParameter>; // up to kParametersPerPage
 
 // The settings of a pad, in pages of up to 8. Page 1 holds the pad's own settings (pitch, level,
-// pan, ...) and the Output nodes; then come the other nodes of its instrument (patch nullptr = a
-// sample pad), sound makers first. A node's settings are never split over two pages.
+// pan, ...) and the Output nodes; page 2 where it stands in the room (in it or dry, X, Y, Z); then
+// come the other nodes of its instrument (patch nullptr = a sample pad), sound makers first. A
+// node's settings are never split over two pages.
 std::vector<ParameterPage> parameterPages(const SynthPatch* patch);
 
 // Every page in one list, for choosing one of them.

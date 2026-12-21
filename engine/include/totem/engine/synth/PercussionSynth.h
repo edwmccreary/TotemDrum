@@ -3,6 +3,7 @@
 #include "totem/engine/Config.h"
 #include "totem/engine/Instrument.h"
 #include "totem/engine/PadSettings.h"
+#include "totem/engine/Room.h"
 #include "totem/engine/synth/SynthProgram.h"
 
 #include <array>
@@ -21,7 +22,9 @@ public:
     bool noteOn(int pad, float pitch, float velocity, NoteSource source) noexcept override;
     void noteOff(int, float, NoteSource) noexcept override {}
     void setValue(int pad, ChannelKind kind, int control, float value, NoteSource source) noexcept override;
-    void render(float* outL, float* outR, int numFrames) noexcept override;
+    void render(float* outL, float* outR, int numFrames) noexcept override { render(outL, outR, numFrames, nullptr); }
+    // Pads in the room go to their bus in `room` instead (nullptr = every pad to outL/outR).
+    void render(float* outL, float* outR, int numFrames, Room* room) noexcept;
     void fadeOutAll(int samples) noexcept override;
     void killAll() noexcept override;
     int activeVoiceCount() const noexcept override;

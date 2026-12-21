@@ -1,7 +1,8 @@
 // Synth lab: plays the ready-made instruments without audio hardware.
 //
 //   totem_synth_lab                 speed test: how much of one processor core 8 pads need
-//   totem_synth_lab FOLDER          also writes WAV files of each instrument to FOLDER
+//   totem_synth_lab FOLDER          also writes WAV files of each instrument to FOLDER, and of the
+//                                   room (a snare walking round the listener, on headphones and speakers)
 //   totem_synth_lab FILE.wav hihat SETTING VALUE ...
 //                                   writes the hi-hat demo with its top cymbal's settings changed,
 //                                   SETTING by number (param::body, param::cymbal), VALUE in its unit
@@ -9,6 +10,7 @@
 // Run the speed test on the Raspberry Pi to see how much room there is for more.
 
 #include "totem/engine/Denormals.h"
+#include "totem/engine/Room.h"
 #include "totem/engine/synth/SynthPatch.h"
 #include "totem/engine/synth/SynthProgram.h"
 
@@ -264,6 +266,91 @@ void speedTest(const SynthPatch& patch) {
                 patch.name.c_str(), 100.0 * total / kSeconds, kBufferFrames, 100.0 * worst * kRate / kBufferFrames);
 }
 
+// The room: 8 pads in it, all sounding all the time (the most work), with speakers and headphones.
+void roomSpeedTest() {
+    for (const bool headphones : {false, true}) {
+        Room room;
+        room.prepare(kRate);
+        room.setParam(RoomParam::Headphones, headphones ? 1.0f : 0.0f);
+        room.setParam(RoomParam::Bounce, 0.8f);
+        for (int pad = 0; pad < kNumPads; ++pad) {
+            room.setPadParam(pad, PadParam::InRoom, 1.0f);
+            room.setPadParam(pad, PadParam::RoomX, -2.0f + 0.5f * static_cast<float>(pad));
+            room.setPadParam(pad, PadParam::RoomY, 1.0f);
+        }
+        std::vector<float> l(kBufferFrames), r(kBufferFrames);
+        const ScopedNoDenormals noDenormals;
+        using Clock = std::chrono::steady_clock;
+        constexpr double kSeconds = 10.0;
+        const int buffers = static_cast<int>(kSeconds * kRate / kBufferFrames);
+        std::uint32_t noise = 1;
+        double worst = 0.0;
+        const auto start = Clock::now();
+        for (int b = 0; b < buffers; ++b) {
+            const auto t = Clock::now();
+            room.clear(kBufferFrames);
+            for (int pad = 0; pad < kNumPads; ++pad) {
+                float* bus = room.bus(pad);
+                for (int i = 0; i < kBufferFrames; ++i) {
+                    noise = noise * 1664525u + 1013904223u;
+                    bus[i] = 0.1f * (static_cast<float>(noise >> 8) / 8388608.0f - 1.0f);
+                }
+            }
+            std::fill(l.begin(), l.end(), 0.0f);
+            std::fill(r.begin(), r.end(), 0.0f);
+            room.process(l.data(), r.data(), kBufferFrames);
+            worst = std::max(worst, std::chrono::duration<double>(Clock::now() - t).count());
+        }
+        const double total = std::chrono::duration<double>(Clock::now() - start).count();
+        std::printf("%-12s 8 pads: %5.2f%% of one core; slowest %d-frame buffer %5.1f%% of the time available\n",
+                    headphones ? "Room (head)" : "Room (spkr)", 100.0 * total / kSeconds, kBufferFrames,
+                    100.0 * worst * kRate / kBufferFrames);
+    }
+}
+
+// A snare struck as it walks round the listener (in front, right, behind, left), then above, far
+// off, and outside the walls.
+Stereo roomDemo(bool headphones) {
+    auto program = compiled(makeSnare());
+    Room room;
+    room.prepare(kRate);
+    room.setParam(RoomParam::Headphones, headphones ? 1.0f : 0.0f);
+    room.setParam(RoomParam::Width, 8.0f);
+    room.setParam(RoomParam::Depth, 8.0f);
+    room.setParam(RoomParam::ListenerY, 0.0f);
+    room.setPadParam(0, PadParam::InRoom, 1.0f);
+    SynthProgram::RenderParams p;
+    p.room = true;
+    p.controls.position = 0.4f;
+    Stereo out;
+    struct Spot {
+        float x, y, z;
+        bool outside;
+    };
+    const Spot spots[] = {{0, 2, 1.2f, false},  {1.4f, 1.4f, 1.2f, false}, {2, 0, 1.2f, false}, {1.4f, -1.4f, 1.2f, false},
+                          {0, -2, 1.2f, false}, {-1.4f, -1.4f, 1.2f, false}, {-2, 0, 1.2f, false}, {-1.4f, 1.4f, 1.2f, false},
+                          {0, 0.3f, 2.9f, false}, {0, 3.8f, 1.2f, false}, {6.0f, 0, 1.2f, true}};
+    for (const Spot& spot : spots) {
+        room.setParam(RoomParam::AllowOutside, spot.outside ? 1.0f : 0.0f);
+        room.setPadParam(0, PadParam::RoomX, spot.x);
+        room.setPadParam(0, PadParam::RoomY, spot.y);
+        room.setPadParam(0, PadParam::RoomZ, spot.z);
+        for (int hit = 0; hit < 2; ++hit) {
+            program->strike(0.8f);
+            const int frames = kRate * 45 / 100;
+            const auto start = out.l.size();
+            out.grow(frames);
+            for (int done = 0; done < frames; done += kBufferFrames) {
+                const int n = std::min(kBufferFrames, frames - done);
+                room.clear(n);
+                program->render(p, room.bus(0), room.bus(0), n);
+                room.process(out.l.data() + start + done, out.r.data() + start + done, n);
+            }
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -275,6 +362,12 @@ int main(int argc, char** argv) {
         writeWav(std::filesystem::path(argv[1]), hiHatDemo(patch));
         std::printf("wrote %s\n", argv[1]);
         return 0;
+    }
+    roomSpeedTest();
+    if (argc > 1) {
+        std::filesystem::create_directories(argv[1]);
+        writeWav(std::filesystem::path(argv[1]) / "Room - headphones.wav", roomDemo(true));
+        writeWav(std::filesystem::path(argv[1]) / "Room - speakers.wav", roomDemo(false));
     }
     for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeRockKick(),
                                     makeJazzKick(), makeHiHat(), makeTambourine(), makeTambourineDouble(),

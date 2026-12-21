@@ -6,6 +6,7 @@
 #include "totem/engine/Instrument.h"
 #include "totem/engine/PadRack.h"
 #include "totem/engine/PadSettings.h"
+#include "totem/engine/Room.h"
 #include "totem/engine/Sample.h"
 #include "totem/engine/Sequencer.h"
 #include "totem/engine/SpscQueue.h"
@@ -142,6 +143,7 @@ private:
     double sampleRate_ = 48000.0;
     Clock clock_;
     PadRack pads_;
+    Room room_; // where the pads in the room are heard (see Room.h)
     std::array<Instrument*, kMaxInstruments> rack_{};
     Sequencer sequencer_;
     double lastReportedTempo_ = 0.0;
@@ -182,6 +184,7 @@ private:
 
     TripleBuffer<InstrumentView> view_;
     int viewPad_ = -1;
+    bool viewPinned_ = false; // PinView: viewPad_ stays, whatever is struck
     std::uint32_t viewHits_ = 0;
     float viewVelocity_ = 0.0f;
     int viewFrames_ = 0; // since the last picture

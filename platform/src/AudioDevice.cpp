@@ -147,6 +147,7 @@ struct AudioDevice::Impl {
     AudioCallback* callback = nullptr;
     std::string lastError;
     std::string deviceName;
+    OutputKind kind = OutputKind::Other;
     double sampleRate = 0.0;
     unsigned bufferFrames = 0;
     std::atomic<std::uint64_t> underruns{0};
@@ -315,6 +316,13 @@ bool AudioDevice::open(const AudioDeviceConfig& config, AudioCallback& callback,
     }
 
     impl->deviceName = impl->rt->getDeviceInfo(deviceId).name;
+    impl->kind = kindFromName(impl->deviceName);
+#if defined(_WIN32)
+    if (impl->rt->getCurrentApi() == RtAudio::WINDOWS_WASAPI)
+        for (const Endpoint& e : windowsEndpoints())
+            if (e.name == impl->deviceName)
+                impl->kind = e.kind;
+#endif
     impl->sampleRate = impl->rt->getStreamSampleRate();
     impl->bufferFrames = frames;
     impl->underruns = 0;
@@ -346,6 +354,7 @@ std::string AudioDevice::apiName() const {
 }
 
 std::string AudioDevice::deviceName() const { return impl_->deviceName; }
+OutputKind AudioDevice::outputKind() const { return impl_->kind; }
 double AudioDevice::sampleRate() const { return impl_->sampleRate; }
 unsigned AudioDevice::bufferFrames() const { return impl_->bufferFrames; }
 
