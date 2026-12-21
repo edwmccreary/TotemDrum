@@ -108,15 +108,16 @@ void Sampler::setValue(int pad, ChannelKind kind, int control, float value, Note
     }
 }
 
-void Sampler::render(float* outL, float* outR, int numFrames, Room* room) noexcept {
-    for (auto& v : voices_) {
-        if (!v.isActive())
-            continue;
-        if (float* bus = room != nullptr ? room->bus(v.pad()) : nullptr)
-            v.render(bus, bus, numFrames);
-        else
+void Sampler::render(float* outL, float* outR, int numFrames) noexcept {
+    for (auto& v : voices_)
+        if (v.isActive())
             v.render(outL, outR, numFrames);
-    }
+}
+
+void Sampler::render(const PadOutputs& out, int numFrames) noexcept {
+    for (auto& v : voices_)
+        if (v.isActive())
+            v.render(out.left[static_cast<std::size_t>(v.pad())], out.right[static_cast<std::size_t>(v.pad())], numFrames);
 }
 
 void Sampler::fadeOutAll(int samples) noexcept {

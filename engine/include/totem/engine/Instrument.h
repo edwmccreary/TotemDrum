@@ -1,5 +1,8 @@
 #pragma once
 
+#include "totem/engine/Config.h"
+
+#include <array>
 #include <cstdint>
 #include <iterator>
 
@@ -17,6 +20,13 @@ enum class ChannelKind : std::uint8_t {
 };
 
 inline constexpr float kDefaultPitch = 60.0f;
+
+// A stereo buffer for each pad, for rendering every pad on its own (to put it through its effects
+// and the room). Sounds are added to what is there.
+struct PadOutputs {
+    std::array<float*, kNumPads> left{};
+    std::array<float*, kNumPads> right{};
+};
 
 // Control numbers for what the player does on a touch pad. 0 means "not set", except for
 // kHandAmountControl. (72 is MIDI's release time; 16-19 are its general purpose controls.)

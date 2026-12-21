@@ -8,6 +8,10 @@
 #include <cstdint>
 
 namespace totem {
+class EffectChain;
+}
+
+namespace totem {
 
 struct Sample;
 struct CompiledSong;
@@ -23,6 +27,8 @@ enum class CommandType : std::uint8_t {
     PadFreePlay,    // pad, value: 1 = the pad ignores the sequencer and isn't recorded
     AssignSample, // pad, sample (may be nullptr to clear)
     SetPadProgram, // pad, program: play this instead of the sample (nullptr = the sample again)
+    SetPadEffects, // pad, effects: the pad's effects from now on (nullptr = none); the old ones aren't used after this
+    SetPadEffectParam, // pad, slot, effectParam, value: a setting of one of the pad's effects (see Effects.h)
     SetPadParam,  // pad, param, value
     SetPadLevelTarget, // pad, target: what kLevelControl changes on that pad
     SetRoomParam, // roomParam, value (see Room.h)
@@ -37,6 +43,7 @@ enum class CommandType : std::uint8_t {
     ToggleRecording, // arm/disarm (stopped) or punch in/out (playing)
     SetMetronome,    // value: 1 = click during normal playback too (always clicks when recording)
     SetMetronomeLevel, // value: linear gain
+    SetMainVolume,     // value: linear gain of the main output, 0..1 (after the limiter)
 
     MidiClockTick, // timestampNs = host time the 0xF8 byte arrived
     MidiStart,
@@ -60,6 +67,9 @@ struct Command {
     const Sample* sample = nullptr;
     CompiledSong* song = nullptr;
     SynthProgram* program = nullptr;
+    EffectChain* effects = nullptr;
+    std::uint8_t slot = 0;
+    std::uint8_t effectParam = 0;
     std::int64_t timestampNs = 0;
 };
 
@@ -108,6 +118,20 @@ inline Command setPadProgram(int pad, SynthProgram* program) {
     Command c = make(CommandType::SetPadProgram);
     c.pad = static_cast<std::uint8_t>(pad);
     c.program = program;
+    return c;
+}
+inline Command setPadEffects(int pad, EffectChain* effects) {
+    Command c = make(CommandType::SetPadEffects);
+    c.pad = static_cast<std::uint8_t>(pad);
+    c.effects = effects;
+    return c;
+}
+inline Command setPadEffectParam(int pad, int slot, int param, float value) {
+    Command c = make(CommandType::SetPadEffectParam);
+    c.pad = static_cast<std::uint8_t>(pad);
+    c.slot = static_cast<std::uint8_t>(slot);
+    c.effectParam = static_cast<std::uint8_t>(param);
+    c.value = value;
     return c;
 }
 inline Command assignSample(int pad, const Sample* sample) {

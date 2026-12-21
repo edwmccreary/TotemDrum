@@ -134,7 +134,14 @@ PadControls PercussionSynth::currentControls(const Pad& p) noexcept {
     return c;
 }
 
-void PercussionSynth::render(float* outL, float* outR, int numFrames, Room* room) noexcept {
+void PercussionSynth::render(float* outL, float* outR, int numFrames) noexcept {
+    PadOutputs out;
+    out.left.fill(outL);
+    out.right.fill(outR);
+    render(out, numFrames);
+}
+
+void PercussionSynth::render(const PadOutputs& out, int numFrames) noexcept {
     constexpr int kChunk = 64;
     const auto slide = static_cast<float>(std::exp(-1.0 / (kTailSeconds * sampleRate_)));
     for (Pad& p : pads_) {
@@ -159,9 +166,8 @@ void PercussionSynth::render(float* outL, float* outR, int numFrames, Room* room
         params.gain = settings.gain;
         params.pan = settings.pan;
         params.room = settings.inRoom; // centred: the room places it
-        float* bus = room != nullptr ? room->bus(static_cast<int>(&p - pads_.data())) : nullptr;
-        float* toL = bus != nullptr ? bus : outL;
-        float* toR = bus != nullptr ? bus : outR;
+        float* toL = out.left[static_cast<std::size_t>(&p - pads_.data())];
+        float* toR = out.right[static_cast<std::size_t>(&p - pads_.data())];
         for (int done = 0; done < numFrames;) {
             const int frames = std::min(kChunk, numFrames - done);
             std::array<float, kChunk> l{};

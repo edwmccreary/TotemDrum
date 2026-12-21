@@ -281,7 +281,11 @@ public:
     // pad: left plus right of its sound panned to the centre, as it would go to the mix. clear() before rendering the pads, then process() adds the room to outL/outR.
     float* bus(int pad) noexcept;
     void clear(int numFrames) noexcept;
-    void process(float* outL, float* outR, int numFrames) noexcept;
+    // Adds what the listener hears to outL/outR. A pad given its own buffers in padL/padR (not
+    // nullptr) is heard there instead (straight and off the walls; the reverb tail, shared by all
+    // pads, still goes to outL/outR): to put it through effects after the room.
+    void process(float* outL, float* outR, int numFrames, float* const* padL = nullptr,
+                 float* const* padR = nullptr) noexcept;
     void silence() noexcept;
 
 private:

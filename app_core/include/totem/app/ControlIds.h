@@ -24,6 +24,9 @@ inline constexpr std::uint16_t kButtonSequence = kButtonFunctionBase + 4; // F5:
 // Encoders (value = steps, +/-)
 inline constexpr std::uint16_t kEncoderJog = 0;
 
+// Knobs (value = position 0..1)
+inline constexpr std::uint16_t kKnobVolume = 0; // the main output level
+
 // LEDs
 inline constexpr std::uint16_t kLedBeat = 0;
 inline constexpr std::uint16_t kLedPlay = 1;

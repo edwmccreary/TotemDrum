@@ -130,8 +130,15 @@ void HardwarePanel::handle(const SDL_Event& event) {
     }
 }
 
+ImVec4 HardwarePanel::displayRect() const {
+    const ImVec2 origin = toPixels(kDisplay.x, kDisplay.y);
+    return {origin.x, origin.y, kDisplay.w * scale_, kDisplay.h * scale_};
+}
+
 void HardwarePanel::press(ImVec2 mm) {
     release();
+    if (!screenInOwnWindow_ && kDisplay.contains(mm))
+        screenRequested_ = true;
     for (int i = 0; i < hal::kNumTouchPads; ++i) {
         if (!padRect(i).contains(mm))
             continue;
@@ -323,7 +330,16 @@ void HardwarePanel::draw(ImDrawList& out, const app::DrumMachine& machine) const
     };
 
     fill({0.0f, 0.0f, kWidth, kHeight}, kPanelColour);
-    drawScreen(out, machine);
+    if (screenInOwnWindow_) {
+        out.AddRectFilled(toPixels(kDisplay.x, kDisplay.y), toPixels(kDisplay.x + kDisplay.w, kDisplay.y + kDisplay.h),
+                          IM_COL32(12, 12, 14, 255));
+        text(kDisplay.x + kDisplay.w / 2.0f, kDisplay.y + kDisplay.h / 2.0f, 4.0f, kKeyLabelColour,
+             "The screen is in its own window");
+        out.AddRect(toPixels(kDisplay.x, kDisplay.y), toPixels(kDisplay.x + kDisplay.w, kDisplay.y + kDisplay.h),
+                    kOutlineColour, 0.0f, 0, 1.0f);
+    } else {
+        drawScreen(out, machine, toPixels(kDisplay.x, kDisplay.y), toPixels(kDisplay.x + kDisplay.w, kDisplay.y + kDisplay.h));
+    }
 
     char label[8];
     for (int i = 0; i < hal::kNumTouchPads; ++i) {
@@ -380,10 +396,8 @@ void HardwarePanel::draw(ImDrawList& out, const app::DrumMachine& machine) const
 }
 
 // The 800 x 480 touch display, drawn from what the drum machine says it shows.
-void HardwarePanel::drawScreen(ImDrawList& out, const app::DrumMachine& machine) const {
+void HardwarePanel::drawScreen(ImDrawList& out, const app::DrumMachine& machine, ImVec2 origin, ImVec2 end) const {
     const app::ScreenView view = machine.screen();
-    const ImVec2 origin = toPixels(kDisplay.x, kDisplay.y);
-    const ImVec2 end = toPixels(kDisplay.x + kDisplay.w, kDisplay.y + kDisplay.h);
     const float sx = (end.x - origin.x) / static_cast<float>(app::kScreenWidth); // panel pixels per screen pixel
     const float sy = (end.y - origin.y) / static_cast<float>(app::kScreenHeight);
     auto at = [&](float x, float y) { return ImVec2{origin.x + x * sx, origin.y + y * sy}; };

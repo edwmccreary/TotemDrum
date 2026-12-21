@@ -14,3 +14,6 @@ CMakeUserPresets.json
 # OS
 Thumbs.db
 .DS_Store
+
+# The internal memory the test app makes (presets, songs, samples)
+/memory/

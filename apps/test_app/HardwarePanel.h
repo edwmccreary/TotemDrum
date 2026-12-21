@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <utility>
 
 namespace totem::testapp {
 
@@ -50,7 +51,16 @@ public:
     void setVelocity(int pad, float velocity) { velocity_[static_cast<std::size_t>(pad)] = velocity; } // of a click on it
 
     void draw(ImDrawList& out, const app::DrumMachine& machine) const;
-    void drawScreen(ImDrawList& out, const app::DrumMachine& machine) const;
+    // The 800 x 480 touch display, drawn into the rectangle from `origin` to `end` (pixels).
+    void drawScreen(ImDrawList& out, const app::DrumMachine& machine, ImVec2 origin, ImVec2 end) const;
+
+    // The touch display can have a window of its own (see main.cpp). While it has, the panel
+    // leaves its display area blank; otherwise it draws the screen there, and a click on it asks
+    // for the window again (takeScreenRequest()).
+    void setScreenInOwnWindow(bool own) { screenInOwnWindow_ = own; }
+    bool takeScreenRequest() { return std::exchange(screenRequested_, false); }
+    // Where the display is in this window, in pixels: x, y, width, height.
+    ImVec4 displayRect() const;
 
 private:
     enum class Grab { None, Pad, Button };
@@ -92,6 +102,8 @@ private:
     };
     std::array<Fingers, hal::kNumTouchPads> fingers_{};
     int latchedButton_ = -1;
+    bool screenInOwnWindow_ = false;
+    bool screenRequested_ = false;
 
     // What the mouse is holding down.
     Grab grab_ = Grab::None;

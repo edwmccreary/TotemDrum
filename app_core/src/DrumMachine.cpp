@@ -118,6 +118,7 @@ void DrumMachine::update() {
     if (songDirty_ && SteadyClock::now() - lastPublish_ >= kPublishInterval)
         publishSong();
     publishPatches();
+    publishEffects();
 
     updateLeds();
     bank_.collectGarbage();
@@ -147,6 +148,7 @@ void DrumMachine::retireSongs() {
     const std::uint64_t now = engine_.blocksProcessed();
     std::erase_if(retiredSongs_, [now](const RetiredSong& r) { return now >= r.freeAfterBlock; });
     std::erase_if(retiredPrograms_, [now](const RetiredProgram& r) { return now >= r.freeAfterBlock; });
+    std::erase_if(retiredEffects_, [now](const RetiredEffects& r) { return now >= r.freeAfterBlock; });
 }
 
 // --- Instruments --------------------------------------------------------------------------------
@@ -209,6 +211,57 @@ void DrumMachine::publishPatches() {
     }
 }
 
+// --- Effects --------------------------------------------------------------------------------------
+
+void DrumMachine::setPadEffects(int pad, const PadEffects& effects) {
+    if (pad < 0 || pad >= kNumPads)
+        return;
+    PadEffectChain& chain = effects_[static_cast<std::size_t>(pad)];
+    PadEffects kept = effects;
+    for (EffectSettings& e : kept)
+        for (int p = 0; p < kMaxEffectParams; ++p)
+            e.params[static_cast<std::size_t>(p)] = clampEffectParam(e.type, p, e.params[static_cast<std::size_t>(p)]);
+    if (kept == chain.settings)
+        return;
+    chain.settings = kept;
+    chain.dirty = true;
+}
+
+void DrumMachine::setPadEffectParam(int pad, int slot, int param, float value) {
+    if (pad < 0 || pad >= kNumPads || slot < 0 || slot >= kEffectSlots || param < 0 || param >= kMaxEffectParams)
+        return;
+    PadEffectChain& chain = effects_[static_cast<std::size_t>(pad)];
+    EffectSettings& e = chain.settings[static_cast<std::size_t>(slot)];
+    value = clampEffectParam(e.type, param, value);
+    if (e.params[static_cast<std::size_t>(param)] == value)
+        return;
+    e.params[static_cast<std::size_t>(param)] = value;
+    if (!chain.dirty) // else the new effects, about to be sent, have it already
+        send(cmd::setPadEffectParam(pad, slot, param, value));
+}
+
+// Effects are made here, where allocating is allowed, for the engine's sample rate.
+void DrumMachine::publishEffects() {
+    const double rate = engine_.sampleRate();
+    if (rate != effectsRate_) { // a new audio device: everything again, for its rate
+        for (PadEffectChain& chain : effects_)
+            chain.dirty = chain.dirty || chain.live != nullptr;
+        effectsRate_ = rate;
+    }
+    for (int pad = 0; pad < kNumPads; ++pad) {
+        PadEffectChain& chain = effects_[static_cast<std::size_t>(pad)];
+        if (!chain.dirty)
+            continue;
+        auto made = makeEffectChain(chain.settings, rate);
+        if (!send(cmd::setPadEffects(pad, made.get())))
+            return; // audio is not running; try again later
+        chain.dirty = false;
+        if (chain.live)
+            retiredEffects_.push_back({std::move(chain.live), engine_.blocksProcessed() + 2});
+        chain.live = std::move(made);
+    }
+}
+
 void DrumMachine::setPadPitch(int pad, float semitones) {
     if (pad < 0 || pad >= kNumPads || padPitch(pad) == semitones)
         return;
@@ -255,11 +308,18 @@ void DrumMachine::setParameterValue(int pad, const LevelTarget& target, float no
 
 // --- Samples ------------------------------------------------------------------------------------
 
-bool DrumMachine::loadSample(int pad, const std::filesystem::path& path, std::string& error) {
+bool DrumMachine::loadSample(int pad, const std::filesystem::path& path, std::string& error, const std::string& name) {
+    if (pad < 0 || pad >= kNumPads) {
+        error = "no such pad";
+        return false;
+    }
     auto sample = loadSampleFile(path, error);
     if (!sample)
         return false;
+    if (!name.empty())
+        sample->name = name;
     setPadSample(pad, std::move(sample));
+    padSamplePaths_[static_cast<std::size_t>(pad)] = path;
     return true;
 }
 
@@ -273,10 +333,19 @@ void DrumMachine::setPadSample(int pad, std::shared_ptr<const Sample> sample) {
     }
     bank_.release(padSamples_[pad]); // safe: the engine has been told to stop using it
     padSamples_[pad] = raw;
+    padSamplePaths_[static_cast<std::size_t>(pad)].clear();
 }
 
 const Sample* DrumMachine::padSample(int pad) const {
     return pad >= 0 && pad < kNumPads ? padSamples_[pad] : nullptr;
+}
+
+std::string DrumMachine::padSoundName(int pad) const {
+    if (const SynthPatch* patch = padPatch(pad))
+        return patch->name;
+    if (const Sample* sample = padSample(pad))
+        return sample->name;
+    return {};
 }
 
 // --- Playing ------------------------------------------------------------------------------------
@@ -492,6 +561,13 @@ void DrumMachine::setMetronomeInPlayback(bool enabled) {
     send(c);
 }
 
+void DrumMachine::setVolume(float knob) {
+    volume_ = std::clamp(knob, 0.0f, 1.0f);
+    Command c = cmd::make(CommandType::SetMainVolume);
+    c.value = volumeGain(volume_);
+    send(c);
+}
+
 void DrumMachine::setMetronomeLevel(float level) {
     Command c = cmd::make(CommandType::SetMetronomeLevel);
     c.value = level;
@@ -594,6 +670,9 @@ void DrumMachine::handleControl(const hal::ControlEvent& e) {
             jog(static_cast<int>(e.value));
         break;
     case ControlType::Knob:
+        if (e.id == ids::kKnobVolume)
+            setVolume(e.value);
+        break;
     case ControlType::Slider:
         // Assigned by the UI layer once the panel layout is defined.
         break;

@@ -111,13 +111,50 @@ The **Hardware** window represents the front panel and is played with the mouse:
 **Free play and recording.** Hitting a pad that is in free play while recording clears what was recorded on it and
 records it afresh; the pad switches back to sequencer mode.
 
-The **Test App** window has three tabs. *Main* holds the settings for the whole machine: the room (width, depth and
+The **Test App** window has three tabs. *Main* holds the settings for the whole machine: the main volume (the panel's
+volume knob, sent as the knob would be; its travel follows an audio taper, half way is -18 dB), the song (Load, Save,
+Save As), the room (Load room, Save room as; width, depth and
 height; Bounce, from dead to very live walls; Tone, from soft dark walls to hard bright ones), the listener (X, Y, Z
 from the origin point, and which way it faces), the origin point (X, Y, Z from the middle of the floor), whether
 points may stand outside the walls, how the room is heard (automatic, headphones or speakers) and the metronome.
 *Sounds* sets the scale and root note for pad control, and chooses a sample or an
 instrument (hand drum, marimba, tabla dayan and bayan, rock and jazz kicks, snare, hi-hat, four tambourines) for each pad, with sliders for its settings and
-links, and where the pad stands in the room (or dry).
+links, and where the pad stands in the room (or dry). Its *Load* and *Save As* buttons load an instrument preset onto
+the pad, or save what the pad plays as one.
+
+**Effects.** Each pad can have up to four effects, run in order: a *delay* (its time in milliseconds, or synced to
+the tempo as a note length from 1/32 to a whole note, dotted and triplet too; feedback, tone, ping-pong and mix) and a
+*reverb* (size, decay, tone, pre-delay, width and mix). Each is either *before the room*, on the pad's own sound,
+which then goes into the room and is heard from where the pad stands, or *after the room*, on the pad's sound as it
+reaches the listener, straight and off the walls (the room's own reverb tail is shared by all pads and isn't put
+through it). On a dry pad the two are the same. Effects are part of the instrument, so presets and songs keep them.
+The test app sets them in the *Effects* section of the pad's settings on the Sounds tab; there is no touch-screen page
+for them yet.
+
+**Presets and songs.** The drum machine keeps its files in its internal memory, a folder (`memory` in the project
+folder for the test app, `~/TotemDrum` on the drum machine, or `--memory FOLDER`). The first time, it is filled with
+the built-in instruments and five rooms as presets, the default kit's samples (each also an instrument preset), and
+the default song, which plays Rock Kick, Jazz Kick, Snare, Hi-Hat, Hand Drum, Tabla Dayan, Tabla Bayan and Headless
+Double on pads 1-8. Presets and songs are JSON files:
+
+```
+memory/
+  presets/instruments/   instrument presets: a calculated instrument or a sample, the pad's settings and its place in the room
+  presets/rooms/         room presets
+  samples/               the WAV files the instrument presets play
+  sequences/             (not used yet)
+  songs/<song>/          a saved song, laid out like the default song
+  default song/          loaded at start
+    song.json            which instrument file each pad plays, and the room file
+    room.json
+    instruments/         the song's own copy of each pad's instrument: "Pad 1 - Rock Kick.json"
+    samples/             the samples they play, copied in
+    sequences/           (not used yet)
+```
+
+A song is, for now, its 8 instruments and its room. Loading a preset onto a pad changes only the song: when the song
+is saved, it gets its own copy of the instrument, with any changes, and the preset stays as it was. Nothing is written
+until you press Save or Save As; Save on the default song changes what loads at start.
 
 **The room.** Every pad starts in the room, in an arc 2 m in front of the listener. Positions are in metres: X to the
 right, Y towards the front wall, Z up. The origin point is set from the middle of the floor, and the listener and the
@@ -167,5 +204,7 @@ enable it.
 --buffer FRAMES   buffer size (default 128)
 --periods N       number of buffers, ALSA (default 2)
 --midi [TEXT]     open a MIDI input (notes 36-43 play pads 1-8, poly aftertouch = pad pressure)
---kit FOLDER      load WAV files from FOLDER onto pads 1-8 (default: assets/kits/default)
+--kit FOLDER      load WAV files from FOLDER onto pads 1-8, after the default song
+--memory FOLDER   the internal memory: presets, songs, samples and the default song (default: memory in
+                  the project folder; ~/TotemDrum on the drum machine)
 ```

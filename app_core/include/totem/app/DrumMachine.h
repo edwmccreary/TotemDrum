@@ -15,6 +15,7 @@
 #include "totem/platform/AudioDevice.h"
 #include "totem/platform/MidiInput.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <filesystem>
@@ -71,6 +72,13 @@ enum class Listening {
 //
 // Not thread-safe: construct it and call every method from a single control/UI thread, and
 // call update() regularly (every 1-2 ms on hardware; once per frame is fine in a GUI).
+// The gain of the volume knob at `knob` (0..1): its cube, so the level falls evenly to the ear
+// (half way is -18 dB, a tenth -60 dB) and 0 is silent.
+inline float volumeGain(float knob) {
+    const float k = std::clamp(knob, 0.0f, 1.0f);
+    return k * k * k;
+}
+
 class DrumMachine : private platform::AudioCallback {
 public:
     using EventListener = std::function<void(const EngineEvent&)>;
@@ -85,10 +93,14 @@ public:
     // Polls the control surface, routes events, handles engine events, updates LEDs, frees samples.
     void update();
 
-    // Samples
-    bool loadSample(int pad, const std::filesystem::path& path, std::string& error);
-    void setPadSample(int pad, std::shared_ptr<const Sample> sample);
+    // Samples. `name` is what the sample is called (default: its file name without .wav).
+    bool loadSample(int pad, const std::filesystem::path& path, std::string& error, const std::string& name = {});
+    void setPadSample(int pad, std::shared_ptr<const Sample> sample); // nullptr = none
     const Sample* padSample(int pad) const;
+    // The WAV file the pad's sample was loaded from; empty if it wasn't loaded from a file.
+    const std::filesystem::path& padSamplePath(int pad) const { return padSamplePaths_[static_cast<std::size_t>(pad)]; }
+    // What the pad plays, by name: its instrument's, else its sample's, else "".
+    std::string padSoundName(int pad) const;
 
     // Calculated instruments. A pad with a patch plays that instead of its sample; its recorded
     // notes stay. Edits can be heard at once, also while the instrument rings.
@@ -101,6 +113,13 @@ public:
     bool shakes(int pad) const;
     bool setPadPatch(int pad, SynthPatch patch, std::string& error); // false if a link isn't allowed
     void clearPadPatch(int pad);
+
+    // Effects on a pad's sound (see Effects.h): up to kEffectSlots, each before or after the room.
+    // setPadEffects() replaces them all (what is ringing in the old ones stops); a setting changed
+    // with setPadEffectParam() is heard at once, without stopping anything.
+    const PadEffects& padEffects(int pad) const { return effects_[static_cast<std::size_t>(pad)].settings; }
+    void setPadEffects(int pad, const PadEffects& effects);
+    void setPadEffectParam(int pad, int slot, int param, float value);
 
     // Pitch of a pad in semitones up or down, for samples and instruments. F3 + strip sets it.
     void setPadPitch(int pad, float semitones);
@@ -187,6 +206,11 @@ public:
     void setClockSource(ClockSource source);
     void setMetronomeInPlayback(bool enabled);
     void setMetronomeLevel(float level);
+
+    // The volume knob: the level of the main output, from silent (0) to full (1). The knob's
+    // travel is turned into gain along an audio taper (volumeGain()).
+    void setVolume(float knob);
+    float volume() const { return volume_; }
     double tempo() const { return tempo_; }
     bool metronomeInPlayback() const { return metronomeInPlayback_; }
 
@@ -231,6 +255,7 @@ private:
     void updateFingers(int pad);
     void updateRestingFingers();
     void publishPatches();
+    void publishEffects();
     void handleEngineEvent(const EngineEvent& event);
     void updateLeds();
     void publishSong();
@@ -246,6 +271,7 @@ private:
     platform::AudioDevice audio_;
     platform::MidiInput midi_;
     std::array<const Sample*, kNumPads> padSamples_{};
+    std::array<std::filesystem::path, kNumPads> padSamplePaths_{};
 
     // Instruments: like the song, edited here, then compiled and handed to the audio thread.
     struct PadInstrument {
@@ -259,6 +285,18 @@ private:
     };
     std::array<PadInstrument, kNumPads> instruments_;
     std::vector<RetiredProgram> retiredPrograms_;
+    struct PadEffectChain {
+        PadEffects settings{};
+        std::unique_ptr<EffectChain> live;
+        bool dirty = false;
+    };
+    struct RetiredEffects {
+        std::unique_ptr<EffectChain> effects;
+        std::uint64_t freeAfterBlock = 0;
+    };
+    std::array<PadEffectChain, kNumPads> effects_;
+    std::vector<RetiredEffects> retiredEffects_;
+    double effectsRate_ = 0.0; // the sample rate the live effects were made for
     std::chrono::steady_clock::time_point lastPatchPublish_{};
     std::array<PadSettings, kNumPads> padSettings_{};
     RoomSettings room_;
@@ -289,6 +327,7 @@ private:
     double tempo_ = 120.0; // set locally for the internal clock; followed from the engine when synced
     ClockSource clockSource_ = ClockSource::Internal;
     bool metronomeInPlayback_ = false;
+    float volume_ = 1.0f;
     HoldDetector pauseHold_{std::chrono::seconds(1)};
 
     // Song: edited here, compiled and handed to the audio thread by publishSong().

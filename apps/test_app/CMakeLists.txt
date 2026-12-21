@@ -2,6 +2,7 @@
 # panel. One window represents the hardware (HardwarePanel), the other holds test controls.
 add_executable(totem_test_app
     main.cpp
+    FileButtons.cpp
     HardwarePanel.cpp
     InstrumentPanel.cpp
     KeyboardMapper.cpp)

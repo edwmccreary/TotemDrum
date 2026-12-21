@@ -1,5 +1,6 @@
 // The room the pads are heard in: where things stand, and how a pad sounds from there.
 
+#include "totem/app/ControlIds.h"
 #include "totem/app/DrumMachine.h"
 #include "totem/app/RoomVisual.h"
 #include "totem/engine/Engine.h"
@@ -462,4 +463,19 @@ TEST_CASE("Room view: the box and its points fit the right half, also with a pad
     visual.draw(wide, machine, 1.1, right);
     CHECK(wide.left >= right.x);
     CHECK(wide.right <= right.x + right.w);
+}
+
+TEST_CASE("Drum machine: the volume knob sets the main volume along an audio taper") {
+    hal::SimControlSurface surface;
+    app::DrumMachine machine(surface);
+    CHECK(machine.volume() == 1.0f);
+    surface.inject({hal::ControlType::Knob, app::ids::kKnobVolume, 0.5f});
+    machine.update();
+    CHECK(machine.volume() == 0.5f);
+    CHECK(app::volumeGain(0.5f) == doctest::Approx(0.125f)); // -18 dB half way
+    CHECK(app::volumeGain(1.0f) == 1.0f);
+    CHECK(app::volumeGain(0.0f) == 0.0f);
+    surface.inject({hal::ControlType::Knob, app::ids::kKnobVolume, 2.0f}); // kept to its range
+    machine.update();
+    CHECK(machine.volume() == 1.0f);
 }

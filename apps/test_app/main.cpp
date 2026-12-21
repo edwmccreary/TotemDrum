@@ -1,10 +1,13 @@
 // TotemDrum test app: runs the full drum machine on the desktop with a simulated front panel.
 // The keyboard and mouse wheel act as the hardware buttons and jog wheel (see KeyboardMapper.h).
 //
-// Two windows:
+// Three windows:
 //   - "Hardware": the drum machine's front panel, played with the mouse (see HardwarePanel.h)
+//   - "Screen": its touch display, at first exactly over the display on the panel; it can be moved
+//     and resized. Closing it puts the screen back on the panel; a click there brings it back.
 //   - "Test App": temporary status and test controls
 
+#include "FileButtons.h"
 #include "HardwarePanel.h"
 #include "InstrumentPanel.h"
 #include "KeyboardMapper.h"
@@ -12,6 +15,7 @@
 #include "totem/app/AppOptions.h"
 #include "totem/app/ControlIds.h"
 #include "totem/app/DrumMachine.h"
+#include "totem/app/Memory.h"
 #include "totem/app/NoteRepeat.h"
 #include "totem/hal/SimControlSurface.h"
 
@@ -169,10 +173,59 @@ void drawTouchPads(const app::DrumMachine& machine) {
     ImGui::EndTable();
 }
 
+// The song: Load, Save and Save As, into the internal memory (see Memory.h).
+void drawSong(app::DrumMachine& machine, app::Memory& memory, testapp::FileButtons& buttons) {
+    ImGui::SeparatorText("Song");
+    ImGui::Text("%s", memory.songName().empty() ? "(no song)" : memory.songName().c_str());
+    ImGui::SameLine(0.0f, ImGui::GetFontSize() * 2.0f);
+    std::string error;
+    if (auto name = buttons.load("Load", [&memory] {
+            auto names = memory.songs();
+            names.insert(names.begin(), app::Memory::kDefaultSong);
+            return names;
+        })) {
+        const bool ok = memory.loadSong(machine, *name, error);
+        buttons.report(ok, "Loaded " + memory.songName(), error);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Save")) {
+        const bool ok = memory.saveSong(machine, error);
+        buttons.report(ok, "Saved " + memory.songName(), error);
+    }
+    ImGui::SameLine();
+    if (auto name = buttons.saveAs("Save As", memory.songName(), [&memory](const std::string& n) { return memory.songExists(n); })) {
+        const bool ok = memory.saveSongAs(machine, *name, error);
+        buttons.report(ok, "Saved as " + memory.songName(), error);
+    }
+    ImGui::TextDisabled("The song is its 8 instruments and the room. Nothing is written until you save;\n"
+                        "saving the default song changes what loads at start.");
+    buttons.drawMessage();
+}
+
 // Temporary status / test panel.
-// The Main tab: settings for the whole machine. The room the pads are heard in, where the listener
-// and the origin point are, and how it is heard.
-void drawMain(app::DrumMachine& machine) {
+// The Main tab: settings for the whole machine. The song, the room the pads are heard in, where
+// the listener and the origin point are, and how it is heard.
+struct MainTab {
+    testapp::FileButtons song;
+    testapp::FileButtons room;
+};
+
+void drawMain(app::DrumMachine& machine, app::Memory& memory, MainTab& tab, hal::SimControlSurface& surface) {
+    // The volume knob on the panel: sent as the knob would, through the control surface.
+    ImGui::SeparatorText("Volume");
+    float knob = machine.volume();
+    char level[32];
+    const float gain = app::volumeGain(knob);
+    if (gain > 0.0f)
+        std::snprintf(level, sizeof(level), "%.0f%%%%  (%.1f dB)", knob * 100.0f, 20.0f * std::log10(gain));
+    else
+        std::snprintf(level, sizeof(level), "0%%%%  (silent)");
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+    if (ImGui::SliderFloat("Main volume (the volume knob)", &knob, 0.0f, 1.0f, level))
+        surface.inject({hal::ControlType::Knob, app::ids::kKnobVolume, knob});
+
+    drawSong(machine, memory, tab.song);
+
     const RoomSettings& room = machine.roomSettings();
     const float width = ImGui::GetFontSize() * 14.0f;
     auto slider = [&](RoomParam param, const char* format) {
@@ -184,6 +237,19 @@ void drawMain(app::DrumMachine& machine) {
     };
 
     ImGui::SeparatorText("Room");
+    ImGui::Text("%s", memory.roomName().empty() ? "(room)" : memory.roomName().c_str());
+    ImGui::SameLine(0.0f, ImGui::GetFontSize() * 2.0f);
+    std::string error;
+    if (auto name = tab.room.load("Load room", [&memory] { return memory.roomPresets(); })) {
+        const bool ok = memory.loadRoom(machine, *name, error);
+        tab.room.report(ok, "Loaded the room " + memory.roomName(), error);
+    }
+    ImGui::SameLine();
+    if (auto name = tab.room.saveAs("Save room as", memory.roomName(), [&memory](const std::string& n) { return memory.roomExists(n); })) {
+        const bool ok = memory.saveRoomAs(machine, *name, error);
+        tab.room.report(ok, "Saved the room as " + memory.roomName(), error);
+    }
+    tab.room.drawMessage();
     slider(RoomParam::Width, "%.1f m");
     slider(RoomParam::Depth, "%.1f m");
     slider(RoomParam::Height, "%.1f m");
@@ -232,8 +298,8 @@ void drawMain(app::DrumMachine& machine) {
         machine.setMetronomeInPlayback(metronome);
 }
 
-void drawPanel(app::DrumMachine& machine, hal::SimControlSurface& surface, int countInBeat,
-               testapp::InstrumentPanel& instruments) {
+void drawPanel(app::DrumMachine& machine, app::Memory& memory, MainTab& mainTab, hal::SimControlSurface& surface,
+               int countInBeat, testapp::InstrumentPanel& instruments) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize(vp->WorkSize);
@@ -265,13 +331,13 @@ void drawPanel(app::DrumMachine& machine, hal::SimControlSurface& surface, int c
         return;
     }
     if (ImGui::BeginTabItem("Main")) {
-        drawMain(machine);
+        drawMain(machine, memory, mainTab, surface);
         ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Sounds")) {
         ImGui::Text("Mode: %s     F1 (Num 1) note repeat: %s", app::functionModeName(machine.functionMode()),
                     machine.noteRepeat() ? "ON" : "off");
-        instruments.draw(machine);
+        instruments.draw(machine, memory);
         ImGui::EndTabItem();
     }
     if (!ImGui::BeginTabItem("Status")) {
@@ -367,6 +433,37 @@ void arrangeWindows(SDL_Window* left, SDL_Window* right) {
     SDL_SetWindowPosition(right, area.x + area.w - rightWidth - frame - gap, area.y + top);
 }
 
+// Puts the screen window exactly over the display drawn on the hardware panel.
+void placeScreenWindow(SDL_Window* screen, SDL_Window* hardware, testapp::HardwarePanel& panel) {
+    SDL_SyncWindow(hardware); // its position may still be on its way
+    int x = 0, y = 0, width = 0, height = 0;
+    SDL_GetWindowPosition(hardware, &x, &y);
+    SDL_GetWindowSize(hardware, &width, &height);
+    panel.setWindowSize(static_cast<float>(width), static_cast<float>(height));
+    const ImVec4 display = panel.displayRect();
+    SDL_SetWindowSize(screen, static_cast<int>(std::lround(display.z)), static_cast<int>(std::lround(display.w)));
+    SDL_SetWindowPosition(screen, x + static_cast<int>(std::lround(display.x)), y + static_cast<int>(std::lround(display.y)));
+}
+
+// The touch display, as large as fits in the screen window, keeping its 800 x 480 shape.
+void drawScreenWindow(SDL_Window* window, const testapp::HardwarePanel& panel, const app::DrumMachine& machine) {
+    ImGuiIO& io = ImGui::GetIO();
+    int width = 0, height = 0;
+    SDL_GetWindowSize(window, &width, &height);
+    const float density = SDL_GetWindowPixelDensity(window);
+    io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
+    io.DisplayFramebufferScale = ImVec2(density, density);
+    ImGui_ImplSDLRenderer3_NewFrame();
+    ImGui::NewFrame();
+    ImDrawList& out = *ImGui::GetBackgroundDrawList();
+    out.AddRectFilled(ImVec2(0.0f, 0.0f), io.DisplaySize, IM_COL32(0, 0, 0, 255));
+    const float scale = std::min(io.DisplaySize.x / static_cast<float>(app::kScreenWidth),
+                                 io.DisplaySize.y / static_cast<float>(app::kScreenHeight));
+    const ImVec2 size{scale * static_cast<float>(app::kScreenWidth), scale * static_cast<float>(app::kScreenHeight)};
+    const ImVec2 origin{(io.DisplaySize.x - size.x) / 2.0f, (io.DisplaySize.y - size.y) / 2.0f};
+    panel.drawScreen(out, machine, origin, ImVec2(origin.x + size.x, origin.y + size.y));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -407,7 +504,8 @@ int main(int argc, char** argv) {
         else
             std::printf("MIDI in: %s\n", error.c_str());
     }
-    app::loadKit(machine, options);
+    app::Memory memory(options.memoryFolder.value_or(app::projectMemoryFolder()), app::factorySampleFolder());
+    app::startSong(machine, memory, options);
 
     int countInBeat = 0;
     machine.setEventListener([&](const EngineEvent& e) {
@@ -433,6 +531,7 @@ int main(int argc, char** argv) {
 
     IMGUI_CHECKVERSION();
     GuiWindow hardwareWindow;
+    GuiWindow screenWindow;
     GuiWindow testWindow;
     if (!hardwareWindow.create("TotemDrum - Hardware", static_cast<int>(testapp::HardwarePanel::kWidth * perMm),
                                static_cast<int>(testapp::HardwarePanel::kHeight * perMm), scale) ||
@@ -442,6 +541,16 @@ int main(int argc, char** argv) {
         return 1;
     }
     arrangeWindows(hardwareWindow.window, testWindow.window);
+    testapp::HardwarePanel hardware(surface);
+    // The screen window: on top of the hardware window (which owns it), over its display.
+    if (!screenWindow.create("TotemDrum - Screen", 400, 240, scale)) {
+        std::fprintf(stderr, "SDL window/renderer: %s\n", SDL_GetError());
+        return 1;
+    }
+    SDL_SetWindowParent(screenWindow.window, hardwareWindow.window);
+    placeScreenWindow(screenWindow.window, hardwareWindow.window, hardware);
+    hardware.setScreenInOwnWindow(true);
+    bool screenShown = true;
 
     // ImGui handles the mouse in the test window only; HardwarePanel reads SDL's events itself.
     ImGui::SetCurrentContext(testWindow.context);
@@ -451,9 +560,9 @@ int main(int argc, char** argv) {
     ImGui_ImplSDL3_SetMouseCaptureMode(ImGui_ImplSDL3_MouseCaptureMode_Disabled);
     SDL_SetHint(SDL_HINT_MOUSE_AUTO_CAPTURE, "1");
 
-    testapp::HardwarePanel hardware(surface);
     testapp::KeyboardMapper keyboard(surface);
     testapp::InstrumentPanel instruments;
+    MainTab mainTab;
 
     // --- Loop ---
     // Input is handled as soon as it arrives (waiting at most 1 ms) and passed straight to the
@@ -471,9 +580,21 @@ int main(int argc, char** argv) {
                     keyboard.handle(event);
                 if (SDL_GetWindowFromEvent(&event) == hardwareWindow.window)
                     hardware.handle(event);
-                if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+                if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && SDL_GetWindowFromEvent(&event) == screenWindow.window) {
+                    SDL_HideWindow(screenWindow.window); // the screen goes back on the panel
+                    hardware.setScreenInOwnWindow(false);
+                    screenShown = false;
+                } else if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                     running = false;
+                }
             } while (SDL_PollEvent(&event));
+        }
+
+        if (hardware.takeScreenRequest()) { // the display on the panel was clicked: its window again
+            placeScreenWindow(screenWindow.window, hardwareWindow.window, hardware);
+            SDL_ShowWindow(screenWindow.window);
+            hardware.setScreenInOwnWindow(true);
+            screenShown = true;
         }
 
         const Uint64 now = SDL_GetTicksNS();
@@ -498,12 +619,19 @@ int main(int argc, char** argv) {
         hardware.draw(*ImGui::GetBackgroundDrawList(), machine);
         hardwareWindow.present();
 
+        // Screen window
+        if (screenShown) {
+            ImGui::SetCurrentContext(screenWindow.context);
+            drawScreenWindow(screenWindow.window, hardware, machine);
+            screenWindow.present();
+        }
+
         // Test window
         ImGui::SetCurrentContext(testWindow.context);
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
-        drawPanel(machine, surface, countInBeat, instruments);
+        drawPanel(machine, memory, mainTab, surface, countInBeat, instruments);
         for (int pad = 0; pad < kNumPads; ++pad)
             hardware.setVelocity(pad, instruments.clickVelocity(pad));
         testWindow.present();
@@ -512,6 +640,7 @@ int main(int argc, char** argv) {
     ImGui::SetCurrentContext(testWindow.context);
     ImGui_ImplSDL3_Shutdown();
     testWindow.destroy();
+    screenWindow.destroy();
     hardwareWindow.destroy();
     SDL_Quit();
 

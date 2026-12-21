@@ -20,7 +20,9 @@ apps/test_app  apps/pi_app         <- thin executables: pick a ControlSurface + 
   encoders, knobs, sliders, the touch pads and RGB LEDs. `PanelLayout.h` lists what is on the front panel.
   The test app uses `SimControlSurface`, which its GUI drives. The Pi app uses `PiControlSurface`.
 * **app_core** (`totem::app_core`): `DrumMachine` owns the engine, the devices and the sample memory, and maps
-  control and MIDI input to engine commands. Both apps run the same `DrumMachine`.
+  control and MIDI input to engine commands. Both apps run the same `DrumMachine`. `Memory` is the internal
+  memory: instrument and room presets and songs as JSON files (`Presets.h` reads and writes them, with
+  nlohmann/json), loaded into and saved from a `DrumMachine`. At start both apps load the default song.
 * **UI:** SDL3 for windows and input, Dear ImGui for drawing. The test app maps the keyboard and mouse wheel onto
   simulated panel controls (`KeyboardMapper`), so the code from the input onwards is the same as on the hardware.
   The test app has two windows: `HardwarePanel` represents the front panel and is played with the mouse, and the

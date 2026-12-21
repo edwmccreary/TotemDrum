@@ -1,11 +1,13 @@
 #include "totem/app/AppOptions.h"
 
 #include "totem/app/DrumMachine.h"
+#include "totem/app/Memory.h"
 #include "totem/platform/MidiInput.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 namespace totem::app {
@@ -35,6 +37,7 @@ bool parseAppOptions(int argc, char** argv, AppOptions& o, std::string& error) {
         else if (arg == "--periods") { if (!number(o.audio.numBuffers)) return false; }
         else if (arg == "--midi") o.midiPort = value();
         else if (arg == "--kit") o.kitFolder = value();
+        else if (arg == "--memory") o.memoryFolder = value();
         else {
             error = "unknown option " + arg;
             return false;
@@ -53,7 +56,9 @@ void printAppOptionsHelp(const char* program) {
                 "  --buffer FRAMES   buffer size (default 128)\n"
                 "  --periods N       number of buffers, ALSA (default 2)\n"
                 "  --midi [TEXT]     open a MIDI input (first port, or one whose name contains TEXT)\n"
-                "  --kit FOLDER      load WAV files from FOLDER onto pads 1-8 (default: assets/kits/default)\n",
+                "  --kit FOLDER      load WAV files from FOLDER onto pads 1-8, after the default song\n"
+                "  --memory FOLDER   the internal memory: presets, songs, samples and the default song\n"
+                "                    (default: memory in the project folder; ~/TotemDrum on the drum machine)\n",
                 program);
 }
 
@@ -103,6 +108,35 @@ void loadKit(DrumMachine& machine, const AppOptions& options) {
         machine.setPadParam(6, PadParam::ChokeGroup, 1);
         machine.setPadParam(7, PadParam::ChokeGroup, 1);
     }
+}
+
+std::filesystem::path factorySampleFolder() { return TOTEM_DEFAULT_KIT_DIR; }
+
+std::filesystem::path projectMemoryFolder() { return TOTEM_PROJECT_MEMORY_DIR; }
+
+std::filesystem::path deviceMemoryFolder() {
+#if defined(_WIN32)
+    return projectMemoryFolder(); // the drum machine runs Linux
+#else
+    const char* home = std::getenv("HOME");
+    return std::filesystem::path(home != nullptr ? home : ".") / "TotemDrum";
+#endif
+}
+
+void startSong(DrumMachine& machine, Memory& memory, const AppOptions& options) {
+    std::string error;
+    if (!memory.prepare(error)) {
+        std::printf("Memory %s: %s\n", memory.root().string().c_str(), error.c_str());
+        return;
+    }
+    if (memory.loadDefaultSong(machine, error))
+        std::printf("Song: %s%s%s\n", memory.songName().c_str(), error.empty() ? "" : " - ", error.c_str());
+    else
+        std::printf("Default song: %s\n", error.c_str());
+    for (int pad = 0; pad < kNumPads; ++pad)
+        std::printf("Pad %d: %s\n", pad + 1, machine.padSoundName(pad).c_str());
+    if (options.kitFolder)
+        loadKit(machine, options);
 }
 
 } // namespace totem::app

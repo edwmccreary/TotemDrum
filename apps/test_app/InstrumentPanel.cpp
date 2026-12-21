@@ -42,6 +42,110 @@ bool settingSlider(const ParamInfo& info, float& normalised) {
     return true;
 }
 
+// A pad's effects (Effects.h): each with its place (before or after the room), on/off, order and
+// settings. Settings are heard at once; the rest makes the effects anew (what rings in them stops).
+void drawEffects(app::DrumMachine& machine, int pad) {
+    ImGui::SeparatorText("Effects");
+    const bool dry = !machine.padSettings(pad).inRoom;
+    PadEffects effects = machine.padEffects(pad);
+    bool changed = false;
+    int count = 0;
+    for (const EffectSettings& e : effects)
+        count += e.type != EffectType::None ? 1 : 0;
+    if (count == 0)
+        ImGui::TextDisabled("No effects on this pad.");
+    else if (dry)
+        ImGui::TextDisabled("This pad is dry (not in the room): before and after the room are the same.");
+
+    const float width = ImGui::GetFontSize() * 14.0f;
+    for (int s = 0; s < kEffectSlots; ++s) {
+        EffectSettings& e = effects[static_cast<std::size_t>(s)];
+        if (e.type == EffectType::None)
+            continue;
+        const EffectInfo& info = effectInfo(e.type);
+        ImGui::PushID(s);
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%d. %s", s + 1, info.name);
+        ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
+        changed |= ImGui::Checkbox("On", &e.on);
+        ImGui::SameLine();
+        int place = static_cast<int>(e.place);
+        changed |= ImGui::RadioButton("Before the room", &place, static_cast<int>(EffectPlace::BeforeRoom));
+        ImGui::SameLine();
+        changed |= ImGui::RadioButton("After the room", &place, static_cast<int>(EffectPlace::AfterRoom));
+        e.place = static_cast<EffectPlace>(place);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Up") && s > 0) {
+            std::swap(effects[static_cast<std::size_t>(s)], effects[static_cast<std::size_t>(s - 1)]);
+            changed = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Down") && s + 1 < count) {
+            std::swap(effects[static_cast<std::size_t>(s)], effects[static_cast<std::size_t>(s + 1)]);
+            changed = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Remove")) {
+            e = EffectSettings{};
+            changed = true;
+        }
+        if (changed) {
+            ImGui::PopID();
+            break; // the slots moved: draw them again next frame
+        }
+
+        const bool synced = e.type == EffectType::Delay && e.params[delay::Sync] >= 0.5f;
+        ImGui::Indent();
+        for (std::size_t p = 0; p < info.params.size(); ++p) {
+            const EffectParamInfo& param = info.params[p];
+            if (e.type == EffectType::Delay && ((p == delay::Time && synced) || (p == delay::Note && !synced)))
+                continue; // the one that isn't used
+            float value = e.params[p];
+            bool moved = false;
+            if (param.choices.size() == 2 && std::string(param.choices[0]) == "Off") {
+                bool on = value >= 0.5f;
+                const char* label = e.type == EffectType::Delay && p == delay::Sync ? "Sync to the tempo" : param.name;
+                moved = ImGui::Checkbox(label, &on);
+                value = on ? 1.0f : 0.0f;
+            } else if (!param.choices.empty()) {
+                int choice = static_cast<int>(value);
+                ImGui::SetNextItemWidth(width);
+                moved = ImGui::Combo(param.name, &choice, param.choices.data(), static_cast<int>(param.choices.size()));
+                value = static_cast<float>(choice);
+            } else {
+                char format[32];
+                std::snprintf(format, sizeof(format), "%%.%df %s", param.max >= 1000.0f ? 0 : param.max > 20.0f ? 1 : 2,
+                              param.unit);
+                ImGui::SetNextItemWidth(width);
+                moved = ImGui::SliderFloat(param.name, &value, param.min, param.max, format,
+                                           param.logarithmic ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None);
+            }
+            if (moved)
+                machine.setPadEffectParam(pad, s, static_cast<int>(p), value);
+        }
+        ImGui::Unindent();
+        ImGui::PopID();
+    }
+
+    if (count < kEffectSlots) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Add");
+        for (int t = 1; t < static_cast<int>(EffectType::Count); ++t) {
+            const auto type = static_cast<EffectType>(t);
+            ImGui::SameLine();
+            if (ImGui::Button(effectInfo(type).name)) {
+                effects[static_cast<std::size_t>(count)] = makeEffect(type);
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
+        // Used slots first, in order.
+        std::stable_partition(effects.begin(), effects.end(), [](const EffectSettings& e) { return e.type != EffectType::None; });
+        machine.setPadEffects(pad, effects);
+    }
+}
+
 // Pad control mode (F2): the scale and root note, and which setting the pads play with.
 void drawPadControl(app::DrumMachine& machine) {
     ImGui::SeparatorText("Pad control (F2)");
@@ -93,7 +197,7 @@ void drawPadControl(app::DrumMachine& machine) {
 
 } // namespace
 
-void InstrumentPanel::draw(app::DrumMachine& machine) {
+void InstrumentPanel::draw(app::DrumMachine& machine, app::Memory& memory) {
     drawPadControl(machine);
 
     ImGui::SeparatorText("Pad sounds");
@@ -182,6 +286,25 @@ void InstrumentPanel::draw(app::DrumMachine& machine) {
             useInstrument(machine, pad_, makeTambourineHeadlessDouble(), 0.0f);
         ImGui::EndCombo();
     }
+
+    // Instrument presets (see Memory.h): what the pad plays, its settings and its place in the room.
+    ImGui::TextUnformatted("Instrument preset");
+    ImGui::SameLine(0.0f, ImGui::GetFontSize() * 2.0f);
+    std::string presetError;
+    if (auto name = presets_.load("Load", [&memory] { return memory.instrumentPresets(); })) {
+        const bool ok = memory.loadInstrument(machine, pad_, *name, presetError);
+        presets_.report(ok, "Pad " + std::to_string(pad_ + 1) + " plays " + *name, presetError);
+    }
+    ImGui::SameLine();
+    if (auto name = presets_.saveAs("Save As", machine.padSoundName(pad_),
+                                    [&memory](const std::string& n) { return memory.instrumentExists(n); })) {
+        const bool ok = memory.saveInstrumentAs(machine, pad_, *name, presetError);
+        presets_.report(ok, "Saved pad " + std::to_string(pad_ + 1) + " as the preset " + *name, presetError);
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("(the song keeps its own copy: save the song on the Main tab)");
+    presets_.drawMessage();
+
     float pitch = machine.padPitch(pad_);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
     if (ImGui::SliderFloat("Pad pitch (or hold F3 and use the strip)", &pitch, -24.0f, 24.0f, "%+.0f semitones"))
@@ -203,6 +326,8 @@ void InstrumentPanel::draw(app::DrumMachine& machine) {
         coordinate("Room Y (towards the front wall)", PadParam::RoomY, settings.roomY);
         coordinate("Room Z (above the origin)", PadParam::RoomZ, settings.roomZ);
     }
+
+    drawEffects(machine, pad_);
 
     current = machine.padPatch(pad_);
     float& clickVelocity = clickVelocity_[static_cast<std::size_t>(pad_)];

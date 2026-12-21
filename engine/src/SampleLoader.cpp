@@ -18,7 +18,7 @@ std::shared_ptr<Sample> makeSample(std::string name, int sampleRate, int numChan
     return sample;
 }
 
-std::shared_ptr<const Sample> loadSampleFile(const std::filesystem::path& path, std::string& error) {
+std::shared_ptr<Sample> loadSampleFile(const std::filesystem::path& path, std::string& error) {
     // Read through std::ifstream so non-ASCII Windows paths work.
     std::ifstream file(path, std::ios::binary);
     if (!file) {
@@ -39,7 +39,8 @@ std::shared_ptr<const Sample> loadSampleFile(const std::filesystem::path& path, 
     }
 
     const int keptChannels = channels >= 2 ? 2 : 1;
-    auto sample = makeSample(path.stem().string(), static_cast<int>(sampleRate), keptChannels,
+    const std::u8string stem = path.stem().u8string(); // UTF-8, also for non-ASCII names on Windows
+    auto sample = makeSample(std::string(stem.begin(), stem.end()), static_cast<int>(sampleRate), keptChannels,
                              static_cast<std::int64_t>(frames));
     for (int c = 0; c < keptChannels; ++c) {
         float* dst = sample->channel(c);

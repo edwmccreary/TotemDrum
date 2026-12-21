@@ -3,6 +3,7 @@
 #include "totem/engine/Clock.h"
 #include "totem/engine/Commands.h"
 #include "totem/engine/Config.h"
+#include "totem/engine/Effects.h"
 #include "totem/engine/Instrument.h"
 #include "totem/engine/PadRack.h"
 #include "totem/engine/PadSettings.h"
@@ -71,7 +72,8 @@ public:
     Engine();
 
     void prepare(double sampleRate);
-    double sampleRate() const noexcept { return sampleRate_; }
+    // The sample rate it was last prepared for; may be read from any thread.
+    double sampleRate() const noexcept { return preparedRate_.load(std::memory_order_relaxed); }
 
     // Audio thread. Overwrites outL/outR with numFrames of output.
     // `padForces` is for instruments with a Force Input node, e.g. played by an electronic mallet:
@@ -141,9 +143,14 @@ private:
     void playClick(bool accent) noexcept;
 
     double sampleRate_ = 48000.0;
+    std::atomic<double> preparedRate_{48000.0};
     Clock clock_;
     PadRack pads_;
     Room room_; // where the pads in the room are heard (see Room.h)
+    // Each pad's effects (owned by the control thread), and each pad's own sound while it is rendered.
+    std::array<EffectChain*, kNumPads> padEffects_{};
+    std::array<std::array<float, Room::kMaxBlock>, kNumPads> padLeft_{};
+    std::array<std::array<float, Room::kMaxBlock>, kNumPads> padRight_{};
     std::array<Instrument*, kMaxInstruments> rack_{};
     Sequencer sequencer_;
     double lastReportedTempo_ = 0.0;
@@ -173,6 +180,8 @@ private:
     std::int64_t idleTick_ = 0;
 
     float limiterGain_ = 1.0f;
+    float mainVolume_ = 1.0f;       // as heard now: glides to the target over each block
+    float mainVolumeTarget_ = 1.0f;
     bool metronomeInPlayback_ = false;
     float metronomeLevel_ = 0.5f;
     Sample clickAccent_;

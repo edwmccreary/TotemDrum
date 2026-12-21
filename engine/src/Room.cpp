@@ -245,7 +245,7 @@ void Room::updatePad(Pad& pad) noexcept {
                                  1.0f, static_cast<float>(longest_ - 64));
 }
 
-void Room::process(float* outL, float* outR, int numFrames) noexcept {
+void Room::process(float* outL, float* outR, int numFrames, float* const* padL, float* const* padR) noexcept {
     numFrames = std::min(numFrames, kMaxBlock);
     if (dirty_)
         update();
@@ -293,7 +293,8 @@ void Room::process(float* outL, float* outR, int numFrames) noexcept {
                 ear.shelf.a1 = (1.0f - tauK) * norm;
                 ear.filter.a = ear.low;
                 const float gainStep = (ear.targetGain - ear.gain) / static_cast<float>(numFrames);
-                float* out = e == 0 ? outL : outR;
+                float* const* own = e == 0 ? padL : padR;
+                float* out = own != nullptr && own[index] != nullptr ? own[index] : e == 0 ? outL : outR;
                 const bool pinna = ear.pinnaGain[0] != 0.0f || ear.pinnaGain[1] != 0.0f;
                 for (int i = 0; i < numFrames; ++i) {
                     ear.delay += std::clamp(ear.targetDelay - ear.delay, -kGlide, kGlide);

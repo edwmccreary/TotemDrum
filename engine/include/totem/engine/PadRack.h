@@ -25,11 +25,14 @@ public:
         sampler.setValue(pad, kind, control, value, source);
         synth.setValue(pad, kind, control, value, source);
     }
-    void render(float* outL, float* outR, int numFrames) noexcept override { render(outL, outR, numFrames, nullptr); }
-    // Pads in the room go to their bus in `room` instead (nullptr = every pad to outL/outR).
-    void render(float* outL, float* outR, int numFrames, Room* room) noexcept {
-        sampler.render(outL, outR, numFrames, room);
-        synth.render(outL, outR, numFrames, room);
+    void render(float* outL, float* outR, int numFrames) noexcept override {
+        sampler.render(outL, outR, numFrames);
+        synth.render(outL, outR, numFrames);
+    }
+    // Each pad to its own buffer.
+    void render(const PadOutputs& out, int numFrames) noexcept {
+        sampler.render(out, numFrames);
+        synth.render(out, numFrames);
     }
     void fadeOutAll(int samples) noexcept override {
         sampler.fadeOutAll(samples);

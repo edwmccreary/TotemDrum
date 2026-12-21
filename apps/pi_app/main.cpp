@@ -3,6 +3,7 @@
 
 #include "totem/app/AppOptions.h"
 #include "totem/app/DrumMachine.h"
+#include "totem/app/Memory.h"
 #include "totem/hal/PiControlSurface.h"
 
 #include <atomic>
@@ -55,7 +56,8 @@ int main(int argc, char** argv) {
     else
         std::printf("MIDI in: %s\n", error.c_str());
 
-    app::loadKit(machine, options);
+    app::Memory memory(options.memoryFolder.value_or(app::deviceMemoryFolder()), app::factorySampleFolder());
+    app::startSong(machine, memory, options);
 
     // Control loop: poll the panel every millisecond.
     while (!g_quit) {

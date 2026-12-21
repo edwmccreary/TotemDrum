@@ -36,6 +36,7 @@ Engine::Engine() {
 
 void Engine::prepare(double sampleRate) {
     sampleRate_ = sampleRate;
+    preparedRate_.store(sampleRate, std::memory_order_relaxed);
     clock_.prepare(sampleRate);
     idleClock_.prepare(sampleRate);
     for (Instrument* instrument : rack_)
@@ -158,6 +159,14 @@ void Engine::handleCommand(const Command& c) noexcept {
     // is what lets the control thread free it.
     case CommandType::AssignSample: pads_.sampler.assignSample(c.pad, c.sample); break;
     case CommandType::SetPadProgram: pads_.synth.setProgram(c.pad, c.program); break;
+    case CommandType::SetPadEffects:
+        if (padValid)
+            padEffects_[c.pad] = c.effects;
+        break;
+    case CommandType::SetPadEffectParam:
+        if (padValid && padEffects_[c.pad] != nullptr)
+            padEffects_[c.pad]->setParam(c.slot, c.effectParam, c.value);
+        break;
     case CommandType::SetPadParam:
         pads_.setPadParam(c.pad, c.param, c.value);
         room_.setPadParam(c.pad, c.param, c.value);
@@ -188,6 +197,7 @@ void Engine::handleCommand(const Command& c) noexcept {
     case CommandType::ToggleRecording: setRecording(!recording_); break;
     case CommandType::SetMetronome: metronomeInPlayback_ = c.value >= 0.5f; break;
     case CommandType::SetMetronomeLevel: metronomeLevel_ = std::max(0.0f, c.value); break;
+    case CommandType::SetMainVolume: mainVolumeTarget_ = std::clamp(c.value, 0.0f, 1.0f); break;
 
     case CommandType::MidiClockTick:
         if (external) {
@@ -538,6 +548,15 @@ void Engine::limit(float* outL, float* outR, int numFrames) noexcept {
         outL[i] *= limiterGain_;
         outR[i] *= limiterGain_;
     }
+    // The main volume, after the limiter so turning it down never changes how the mix is limited.
+    // A straight glide over the block, so turning the knob doesn't crackle.
+    const float step = (mainVolumeTarget_ - mainVolume_) / static_cast<float>(std::max(1, numFrames));
+    for (int i = 0; i < numFrames; ++i) {
+        mainVolume_ += step;
+        outL[i] *= mainVolume_;
+        outR[i] *= mainVolume_;
+    }
+    mainVolume_ = mainVolumeTarget_;
 }
 
 void Engine::watchPad(int pad, float velocity) noexcept {
@@ -563,12 +582,58 @@ void Engine::publishView(int numFrames) noexcept {
 }
 
 void Engine::renderVoices(float* outL, float* outR, int numFrames) noexcept {
-    // The pads in the room go through it, in blocks it can take.
+    // Each pad on its own, in blocks the room can take: its effects before the room, the room
+    // (or straight to the mix, if it is dry), then its effects after the room.
+    const EffectContext context{clock_.samplesPerTick() * kInternalPpqn};
     for (int done = 0; done < numFrames;) {
         const int frames = std::min(Room::kMaxBlock, numFrames - done);
+        float* toL = outL + done;
+        float* toR = outR + done;
+        PadOutputs own;
+        for (std::size_t pad = 0; pad < kNumPads; ++pad) {
+            std::fill_n(padLeft_[pad].data(), frames, 0.0f);
+            std::fill_n(padRight_[pad].data(), frames, 0.0f);
+            own.left[pad] = padLeft_[pad].data();
+            own.right[pad] = padRight_[pad].data();
+        }
         room_.clear(frames);
-        pads_.render(outL + done, outR + done, frames, &room_);
-        room_.process(outL + done, outR + done, frames);
+        pads_.render(own, frames);
+
+        std::array<float*, kNumPads> afterL{}, afterR{}; // pads in the room with effects after it
+        for (std::size_t pad = 0; pad < kNumPads; ++pad) {
+            float* l = own.left[pad];
+            float* r = own.right[pad];
+            EffectChain* effects = padEffects_[pad];
+            if (effects != nullptr)
+                effects->process(EffectPlace::BeforeRoom, l, r, frames, context);
+            if (float* bus = room_.bus(static_cast<int>(pad))) {
+                for (int i = 0; i < frames; ++i)
+                    bus[i] += l[i] + r[i];
+                if (effects != nullptr && effects->has(EffectPlace::AfterRoom)) {
+                    std::fill_n(l, frames, 0.0f); // the room's sound of it comes back here
+                    std::fill_n(r, frames, 0.0f);
+                    afterL[pad] = l;
+                    afterR[pad] = r;
+                }
+                continue;
+            }
+            if (effects != nullptr)
+                effects->process(EffectPlace::AfterRoom, l, r, frames, context);
+            for (int i = 0; i < frames; ++i) {
+                toL[i] += l[i];
+                toR[i] += r[i];
+            }
+        }
+        room_.process(toL, toR, frames, afterL.data(), afterR.data());
+        for (std::size_t pad = 0; pad < kNumPads; ++pad) {
+            if (afterL[pad] == nullptr)
+                continue;
+            padEffects_[pad]->process(EffectPlace::AfterRoom, afterL[pad], afterR[pad], frames, context);
+            for (int i = 0; i < frames; ++i) {
+                toL[i] += afterL[pad][i];
+                toR[i] += afterR[pad][i];
+            }
+        }
         done += frames;
     }
     for (Instrument* instrument : rack_)

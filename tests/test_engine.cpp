@@ -169,3 +169,32 @@ TEST_CASE("The output never exceeds full scale, and recovers afterwards") {
     out.render(engine);
     CHECK(out.l.back() == doctest::Approx(kCentreGain));
 }
+
+TEST_CASE("The main volume scales the whole output, gliding to a new level over a block") {
+    Engine engine;
+    engine.prepare(48000.0);
+    auto sample = constantSample(10000);
+    push(engine, cmd::assignSample(0, sample.get()));
+    push(engine, cmd::noteOn(0, 1.0f));
+    Output out(64);
+    out.render(engine);
+    CHECK(out.l[10] == doctest::Approx(kCentreGain)); // full volume at first
+
+    Command volume = cmd::make(CommandType::SetMainVolume);
+    volume.value = 0.25f;
+    push(engine, volume);
+    out.render(engine); // the glide: no jump
+    CHECK(out.l[0] < kCentreGain);
+    CHECK(out.l[0] > 0.9f * kCentreGain);
+    CHECK(out.l[63] == doctest::Approx(0.25f * kCentreGain));
+    for (int i = 1; i < 64; ++i)
+        CHECK(out.l[static_cast<std::size_t>(i)] <= out.l[static_cast<std::size_t>(i - 1)]);
+    out.render(engine);
+    CHECK(out.r[30] == doctest::Approx(0.25f * kCentreGain));
+
+    volume.value = 0.0f;
+    push(engine, volume);
+    out.render(engine);
+    out.render(engine);
+    CHECK(*std::max_element(out.l.begin(), out.l.end()) == 0.0f); // silent
+}

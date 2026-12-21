@@ -1,6 +1,7 @@
 add_library(totem_engine STATIC
     src/Clock.cpp
     src/CompiledSong.cpp
+    src/Effects.cpp
     src/Engine.cpp
     src/SampleBank.cpp
     src/SampleLoader.cpp

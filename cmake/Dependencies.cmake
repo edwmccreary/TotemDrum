@@ -41,6 +41,13 @@ FetchContent_Declare(rtmidi
 
 FetchContent_MakeAvailable(rtaudio rtmidi)
 
+# --- nlohmann/json: reading and writing preset and song files ------------------------------------
+set(JSON_Install OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(json
+    URL      https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
+    URL_HASH SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d)
+FetchContent_MakeAvailable(json)
+
 # --- SDL3 + Dear ImGui: windows, input and GUI (desktop test app; later the Pi screen too) -------
 if(TOTEM_BUILD_TEST_APP)
     set(SDL_SHARED  OFF CACHE BOOL "" FORCE)

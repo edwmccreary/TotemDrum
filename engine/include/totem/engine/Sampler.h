@@ -33,9 +33,9 @@ public:
     // Releases every voice of a pad that came from `source`, whatever its pitch.
     void releasePad(int pad, NoteSource source) noexcept;
 
-    void render(float* outL, float* outR, int numFrames) noexcept override { render(outL, outR, numFrames, nullptr); }
-    // Pads in the room go to their bus in `room` instead (nullptr = every pad to outL/outR).
-    void render(float* outL, float* outR, int numFrames, Room* room) noexcept;
+    void render(float* outL, float* outR, int numFrames) noexcept override;
+    // Each pad to its own buffer.
+    void render(const PadOutputs& out, int numFrames) noexcept;
     void fadeOutAll(int samples) noexcept override;
     void killAll() noexcept override;
     int activeVoiceCount() const noexcept override;
