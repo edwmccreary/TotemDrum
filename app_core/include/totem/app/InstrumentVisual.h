@@ -44,6 +44,17 @@ struct TouchPadState;
 //                  front one moved by the air inside), the air glowing with the shell's sound, a
 //                  port hole in the front head when the shell is open (Tube Shape), and the
 //                  pillow resting against the batter head when a wide Muting Hand touches it.
+//   Tambourine     (a Jingles node) seen from above: the skin (headed, vibrating like a Head) or the
+//                  open ring with its handle (headless, the frame glowing when knocked); the frame
+//                  with its slots, and the jingles in them: brass or steel discs glowing as they
+//                  ring, a halo while they ring, rays at each clash, lavender while the fingers
+//                  choke them; the hand holding the frame at the bottom; a draining ring for how
+//                  the jingles die away. The frame grows a little as it moves towards you. On the
+//                  right, the tambourine from the side, larger than life: the arm moving it (where
+//                  the side motion puts the hand) and the frame following a little behind, with a
+//                  trail; the frame's acceleration as an arrow; the slots on the near side with
+//                  the discs sliding in them, flashing as they clash; the other hand hitting it
+//                  where the strip says; and a gauge of the pad's side motion.
 //   Filter, Drive, Output, LFO, Envelope, Random: small cards on the right with their curves.
 //
 // A sample pad shows its touch strip as a box: fingers on it, pressure as colour and brightness,
@@ -97,6 +108,9 @@ private:
                        const TouchPadState* touch, float top, float bottom);
     void drawKickSide(Canvas& canvas, const InstrumentView& view, const BodyView& batter, const BodyView& front,
                       const Layout& layout, double seconds, float top, float bottom);
+    void drawTambourine(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds, float dt);
+    void drawTambourineSide(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds,
+                            float top, float bottom);
     float cardsTop(const InstrumentView& view) const;
     void drawHand(Canvas& canvas, const InstrumentView& view, const NodeView& hand, const Layout& layout);
     void drawStrikes(Canvas& canvas, const InstrumentView& view, const Layout& layout, double seconds);
@@ -131,6 +145,11 @@ private:
     bool kickReady_ = false;
     std::vector<float> kickShapes_; // [slice][mode]
     std::array<float, synth::kMaxModes> frontPhase_{}; // slow motion of the second head
+    // A tambourine: each disc's flash after a clash, the loudest the jingles were lately, and where
+    // the frame was over the last moments (seconds, mm).
+    std::array<float, kMaxJingles> flash_{};
+    float jinglePeak_ = 0.0f;
+    std::vector<std::pair<double, float>> frameTrail_;
     std::vector<Vec2> points_;
     std::vector<Colour> colours_;
 

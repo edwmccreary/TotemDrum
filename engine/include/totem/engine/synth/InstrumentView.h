@@ -12,6 +12,7 @@ inline constexpr int kMaxModes = 96;
 }
 
 inline constexpr int kMaxViewBodies = 2;
+inline constexpr int kMaxJingles = 48; // discs: 12 slots x 2 rows x a pair
 
 // A picture of what one pad's instrument is doing right now, for drawing it. The audio thread
 // writes one every few milliseconds (see Engine::readInstrumentView); plain data, copied whole.
@@ -41,6 +42,22 @@ struct BodyView { // a Head, Bar or Cymbal
     std::array<float, synth::kMaxModes> ratio{};     // its frequency / pitch
 };
 
+// A tambourine's jingles and its frame. Disc d of slot s in row r is number (r * slots + s) * 2 + d.
+// Along the frame's axis, positive is the way a hit throws it.
+struct JinglesView {
+    std::uint16_t id = 0; // the Jingles node, 0 = none
+    int slots = 0;        // per row
+    int rows = 0;
+    float gap = 0.0f;          // mm a pair can slide in its slot
+    float hand = 0.0f;         // mm: where the hand is, along the frame's axis (side motion moves it)
+    float frame = 0.0f;        // mm: where the frame is (it follows the hand, a hit throws it)
+    float acceleration = 0.0f; // m/s^2 of the frame, the strongest since the last view (with its sign)
+    float choke = 0.0f;        // 0..1
+    std::array<float, kMaxJingles> place{}; // where each disc is in its slot, 0..1 along the axis (a pair's first disc is the lower)
+    std::array<float, kMaxJingles> ring{};  // how loudly each disc rings (the speed of a clash that would ring it so, m/s)
+    std::array<float, kMaxJingles> hit{};   // the hardest clash since the last view, m/s
+};
+
 struct InstrumentView {
     int pad = -1;               // the pad struck last (by the player or the sequencer), -1 = none yet
     std::uint32_t hits = 0;     // strikes on any pad so far
@@ -51,6 +68,7 @@ struct InstrumentView {
     std::array<NodeView, kMaxPatchNodes> nodes{};
     int bodyCount = 0;
     std::array<BodyView, kMaxViewBodies> bodies{};
+    JinglesView jingles;
 
     const NodeView* node(std::uint16_t id) const noexcept {
         for (int i = 0; i < nodeCount; ++i)

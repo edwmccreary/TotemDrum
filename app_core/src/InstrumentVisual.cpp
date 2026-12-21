@@ -132,6 +132,25 @@ void rectangle(Canvas& canvas, float x, float y, float w, float h, Colour fillCo
         canvas.polyline(corners, edge, width, true);
 }
 
+// --- Tambourine ---
+constexpr float kGripHalfAngle = 0.4f; // radians either side of the bottom kept free for the hand
+const Colour kSkin = hsv(0.07f, 0.45f, 0.85f);
+const Colour kChokeColour = hsv(0.75f, 0.3f, 0.95f);
+
+// Where slot `slot` of row `row` is round the frame: radians clockwise from the top, seen from above.
+// The second row sits between the first one's slots.
+float slotAngle(int row, int slot, int slots) {
+    const float span = 2.0f * kPi - 2.0f * kGripHalfAngle;
+    return kPi + kGripHalfAngle +
+           span * (static_cast<float>(slot) + 0.25f + 0.5f * static_cast<float>(row)) / static_cast<float>(std::max(1, slots));
+}
+
+Vec2 around(Vec2 centre, float angle, float r) { return centre + Vec2{std::sin(angle), -std::cos(angle)} * r; }
+
+Colour metal(bool brass, float glow, float shade = 1.0f) {
+    return brass ? hsv(0.12f, 0.6f - 0.3f * glow, shade * (0.4f + 0.6f * glow)) : hsv(0.58f, 0.1f, shade * (0.45f + 0.55f * glow));
+}
+
 } // namespace
 
 float InstrumentVisual::random() noexcept {
@@ -206,6 +225,9 @@ void InstrumentVisual::draw(Canvas& canvas, const InstrumentView& view, const To
         peakEnergy_ = 0.0f;
         haveStrike_ = false;
         bodyId_ = 0;
+        flash_.fill(0.0f);
+        jinglePeak_ = 0.0f;
+        frameTrail_.clear();
     }
 
     if (view.pad < 0) {
@@ -363,6 +385,10 @@ Vec2 InstrumentVisual::stripPoint(const InstrumentView& view, const Layout& layo
 
 void InstrumentVisual::drawSynth(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds,
                                  float dt) {
+    if (view.jingles.id != 0) {
+        drawTambourine(canvas, view, touch, seconds, dt);
+        return;
+    }
     const BodyView* body = view.bodyCount > 0 ? &view.bodies[0] : nullptr;
     const NodeView* bodyNode = body != nullptr ? view.node(body->id) : nullptr;
     const NodeView* stop = nullptr; // on the body
@@ -983,6 +1009,243 @@ void InstrumentVisual::drawKickSide(Canvas& canvas, const InstrumentView& view, 
     const Vec2 heel{x0 + 8.0f, yFloor}, toe{pivot.x + 4.0f, yFloor - 6.0f - 16.0f * back};
     canvas.line(heel, toe, {0.75f, 0.75f, 0.8f, 1.0f}, 5.0f);
     canvas.disc(pivot, 4.0f, hoop);
+}
+
+// A tambourine from above: the skin or the open ring, the frame, its slots and jingles, the hand.
+void InstrumentVisual::drawTambourine(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch,
+                                      double seconds, float dt) {
+    const JinglesView& j = view.jingles;
+    const BodyView* body = view.bodyCount > 0 ? &view.bodies[0] : nullptr;
+    const NodeView* bodyNode = body != nullptr ? view.node(body->id) : nullptr;
+    const bool headed = body != nullptr && body->type == NodeType::Head;
+    const int discs = std::min(kMaxJingles, 2 * j.slots * j.rows);
+
+    // Flashes after clashes, how loud the jingles were lately, where the frame has been.
+    float energy = 0.0f;
+    for (int d = 0; d < kMaxJingles; ++d) {
+        const auto k = static_cast<std::size_t>(d);
+        flash_[k] = std::max(flash_[k] * std::exp(-8.0f * dt), j.hit[k]);
+        energy += j.ring[k] * j.ring[k];
+    }
+    jinglePeak_ = std::max(energy, jinglePeak_ * std::pow(10.0f, -2.0f * dt)); // forgets at 20 dB a second
+    frameTrail_.emplace_back(seconds, j.frame);
+    std::erase_if(frameTrail_, [&](const auto& p) { return seconds - p.first > 0.3; });
+
+    // Coming towards you, it looks larger.
+    const float scale = 1.0f + 0.004f * std::clamp(j.frame, -60.0f, 60.0f);
+    Layout layout;
+    layout.centre = {285.0f, 240.0f};
+    layout.radius = 150.0f * scale;
+    layout.axis = {0.0f, -1.0f};
+    layout.stripScale = layout.radius * synth::kStripRadius;
+    const Vec2 centre = layout.centre;
+    const float r = layout.radius, band = 16.0f * scale, discR = 15.0f * scale;
+    const float knock = bodyNode != nullptr ? brightness(bodyNode->level, 2.0f) : 0.0f;
+    const Colour frame = headed ? hsv(0.08f, 0.65f, 0.4f + 0.45f * knock) : hsv(0.99f, 0.75f, 0.32f + 0.5f * knock);
+
+    // The decay ring: how far the jingles have died away.
+    const float ringR = r + band + discR + 14.0f;
+    canvas.circle(centre, ringR, {1.0f, 1.0f, 1.0f, 0.1f}, 4.0f);
+    if (jinglePeak_ > 0.0f && energy > 0.0f) {
+        const float left = std::clamp(1.0f + 10.0f * std::log10(energy / jinglePeak_) / 60.0f, 0.0f, 1.0f);
+        std::vector<Vec2> arc;
+        const int steps = std::max(2, static_cast<int>(120.0f * left));
+        for (int i = 0; i <= steps; ++i)
+            arc.push_back(around(centre, 2.0f * kPi * left * static_cast<float>(i) / static_cast<float>(steps), ringR));
+        canvas.polyline(arc, hsv(0.33f * left, 0.9f, 1.0f), 4.0f, false);
+    }
+
+    // The headless one's handle, the skin, the frame.
+    if (!headed) {
+        const Vec2 a = around(centre, kPi - 0.2f, r), b = around(centre, kPi + 0.2f, r);
+        const Vec2 handle[] = {a, b, b + Vec2{-6.0f * scale, 46.0f * scale}, a + Vec2{6.0f * scale, 46.0f * scale}};
+        canvas.fill(handle, frame);
+        canvas.polyline(handle, hsv(0.99f, 0.5f, 0.6f), 1.5f, true);
+    }
+    if (headed)
+        drawHead(canvas, view, *body, layout);
+    annulus(canvas, centre, r, r + band, frame);
+    canvas.circle(centre, r, withAlpha(hsv(0.08f, 0.4f, 0.8f), 0.6f), 1.0f);
+    canvas.circle(centre, r + band, withAlpha(hsv(0.08f, 0.4f, 0.8f), 0.6f), 1.0f);
+
+    // The strip: from the middle out towards the rim.
+    const Vec2 s0 = stripPoint(view, layout, 0.0f), s1 = stripPoint(view, layout, 1.0f);
+    canvas.line(s0, s1, {1.0f, 1.0f, 1.0f, 0.3f}, 1.5f);
+    canvas.disc(s0, 3.0f, {1.0f, 1.0f, 1.0f, 0.3f});
+    canvas.disc(s1, 3.0f, {1.0f, 1.0f, 1.0f, 0.3f});
+
+    // The jingles. The second row lies further away: drawn first, a little darker.
+    const float t = static_cast<float>(seconds);
+    for (int row = j.rows - 1; row >= 0; --row)
+        for (int slot = 0; slot < j.slots; ++slot) {
+            const float a = slotAngle(row, slot, j.slots);
+            const Vec2 at = around(centre, a, r + 0.5f * band);
+            const Vec2 along{std::cos(a), std::sin(a)}, out{std::sin(a), -std::cos(a)};
+            const Vec2 cut[] = {at + along * (1.15f * discR) + out * (0.35f * band), at - along * (1.15f * discR) + out * (0.35f * band),
+                                at - along * (1.15f * discR) - out * (0.35f * band), at + along * (1.15f * discR) - out * (0.35f * band)};
+            canvas.fill(cut, {0.0f, 0.0f, 0.0f, 1.0f});
+            for (int d = 1; d >= 0; --d) {
+                const int index = (row * j.slots + slot) * 2 + d;
+                if (index >= discs)
+                    continue;
+                const auto k = static_cast<std::size_t>(index);
+                const float glow = brightness(j.ring[k], 0.6f);
+                const float shade = row == 0 ? 1.0f : 0.8f;
+                const float shiver = 1.5f * glow * std::sin(t * 37.0f + static_cast<float>(index) * 1.7f);
+                const Vec2 c = at + along * ((d == 0 ? -2.0f : 2.0f) * scale + shiver);
+                if (glow > 0.0f) // ringing: a halo
+                    canvas.circle(c, discR + 3.0f + 6.0f * glow, withAlpha(metal(headed, 1.0f), 0.45f * glow), 1.5f);
+                canvas.disc(c, discR, metal(headed, glow, shade));
+                canvas.circle(c, discR, metal(headed, 0.0f, 0.5f * shade), 1.2f);
+                canvas.circle(c, 0.5f * discR, withAlpha(metal(headed, std::min(1.0f, glow + 0.4f), shade), 0.8f), 1.0f); // its dome
+                canvas.disc(c, 2.0f * scale, {0.05f, 0.05f, 0.05f, 1.0f}); // the pin
+                if (j.choke > 0.02f)
+                    canvas.disc(c, discR, withAlpha(kChokeColour, 0.5f * j.choke));
+                const float flash = std::min(1.0f, flash_[k]);
+                for (int ray = 0; ray < static_cast<int>(10.0f * flash); ++ray) { // a clash
+                    const float angle = 2.0f * kPi * random();
+                    const float length = discR + 4.0f + 14.0f * flash * random();
+                    canvas.line(c, c + Vec2{std::cos(angle), std::sin(angle)} * length, withAlpha(metal(headed, 1.0f), 0.9f), 1.2f);
+                }
+            }
+        }
+
+    // The hand holding it at the bottom: fingers round the frame, the thumb on top.
+    const Vec2 grip = around(centre, kPi, r + 0.5f * band);
+    fan(canvas, grip + Vec2{0.0f, 8.0f * scale}, superellipse(grip + Vec2{0.0f, 8.0f * scale}, {1.0f, 0.0f}, 30.0f * scale, 16.0f * scale, 2.4f),
+        withAlpha(kSkin, 0.95f));
+    fan(canvas, grip + Vec2{0.0f, -10.0f * scale},
+        superellipse(grip + Vec2{0.0f, -10.0f * scale}, {0.0f, -1.0f}, 14.0f * scale, 8.0f * scale, 2.0f), withAlpha(kSkin, 0.95f));
+    if (j.choke > 0.02f) // pressing: the fingers close on the jingles
+        canvas.circle(grip, 34.0f * scale + 10.0f * j.choke, withAlpha(kChokeColour, 0.8f * j.choke), 2.0f);
+
+    drawStrikes(canvas, view, layout, seconds);
+    drawCards(canvas, view, seconds);
+    drawTambourineSide(canvas, view, touch, seconds, 30.0f, cardsTop(view) - 14.0f);
+}
+
+// The tambourine from the side, between y `top` and `bottom` on the right of the screen. Its axis
+// runs left to right, the way side motion moves it; the skin faces left, where the other hand hits.
+void InstrumentVisual::drawTambourineSide(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch,
+                                          double seconds, float top, float bottom) {
+    const float h = bottom - top;
+    if (h < 150.0f)
+        return;
+    const JinglesView& j = view.jingles;
+    const BodyView* body = view.bodyCount > 0 ? &view.bodies[0] : nullptr;
+    const bool headed = body != nullptr && body->type == NodeType::Head;
+    const int discs = std::min(kMaxJingles, 2 * j.slots * j.rows);
+    const float x0 = kCardX, w = kCardW;
+    rectangle(canvas, x0, top, w, h, {0.05f, 0.05f, 0.06f, 1.0f}, {1.0f, 1.0f, 1.0f, 0.25f}, 1.5f);
+    canvas.text({x0 + w / 2.0f, top + 16.0f}, 15.0f, {0.8f, 0.8f, 0.8f, 1.0f}, j.choke > 0.05f ? "HELD" : "SHAKE");
+
+    constexpr float kPixelsPerMm = 1.3f; // the motion, larger than life
+    const float r = std::min(100.0f, 0.5f * (h - 124.0f));
+    const float depth = j.rows > 1 ? 48.0f : 38.0f;
+    const float cx = x0 + w / 2.0f, cy = top + 66.0f + r;
+    auto placed = [&](float mm) { return std::clamp(cx + kPixelsPerMm * mm, x0 + depth / 2.0f + 6.0f, x0 + w - depth / 2.0f - 6.0f); };
+    const float fx = placed(j.frame), hx = placed(j.hand);
+    const Colour frame = headed ? hsv(0.08f, 0.65f, 0.45f) : hsv(0.99f, 0.75f, 0.38f);
+
+    // The frame's acceleration: an arrow, and how many g.
+    const float g = j.acceleration / 9.81f;
+    char label[24];
+    std::snprintf(label, sizeof(label), "%.1f g", std::abs(g));
+    canvas.text({cx, top + 34.0f}, 12.0f, {0.6f, 0.6f, 0.6f, 1.0f}, label);
+    const float arrow = std::clamp(g * 8.0f, -90.0f, 90.0f);
+    if (std::abs(arrow) > 2.0f) {
+        const float y = top + 48.0f, dir = arrow > 0.0f ? 1.0f : -1.0f;
+        const Colour c = hsv(0.5f, 0.7f, 1.0f);
+        canvas.line({cx, y}, {cx + arrow, y}, c, 3.0f);
+        const Vec2 head[] = {{cx + arrow + dir * 8.0f, y}, {cx + arrow, y - 6.0f}, {cx + arrow, y + 6.0f}};
+        canvas.fill(head, c);
+    }
+
+    // Where it was a moment ago: fading outlines.
+    for (std::size_t i = 0; i + 1 < frameTrail_.size(); i += 4) {
+        const float age = static_cast<float>(seconds - frameTrail_[i].first) / 0.3f;
+        const float x = placed(frameTrail_[i].second);
+        rectangle(canvas, x - depth / 2.0f, cy - r, depth, 2.0f * r, {}, withAlpha(frame, 0.5f * (1.0f - age)), 1.5f);
+    }
+
+    // The arm, from where the side motion puts the hand up to the frame it holds.
+    const float wristY = bottom - 30.0f, gripY = cy + r + 8.0f;
+    canvas.line({hx, wristY}, {fx, gripY + 6.0f}, kSkin, 14.0f);
+    fan(canvas, {fx, gripY}, superellipse({fx, gripY}, {1.0f, 0.0f}, depth / 2.0f + 6.0f, 9.0f, 2.4f), kSkin);
+
+    // The frame, its handle (headless) and the skin on the left face.
+    rectangle(canvas, fx - depth / 2.0f, cy - r, depth, 2.0f * r, frame, hsv(0.08f, 0.4f, 0.8f, 0.7f), 1.5f);
+    if (headed) {
+        const float reference = std::max(referenceSpeed(view, *body), 1e-6f);
+        const float speed = body->modes > 0 ? direction_[0] * body->amplitude[0] / reference * std::cos(phase_[0]) : 0.0f;
+        const float bulge = 8.0f * std::tanh(1.5f * speed);
+        std::vector<Vec2> skin;
+        for (int i = 0; i <= 24; ++i) {
+            const float u = 2.0f * static_cast<float>(i) / 24.0f - 1.0f;
+            skin.push_back({fx - depth / 2.0f - bulge * (1.0f - u * u), cy + u * r});
+        }
+        Colour c = fieldColour(-speed);
+        c = {std::max(c.r, 0.6f), std::max(c.g, 0.6f), std::max(c.b, 0.58f), 1.0f}; // a pale skin where it is still
+        canvas.polyline(skin, c, 3.5f, false);
+    }
+
+    // The slots on the near side, the pin through each and its pair of discs, edge on.
+    const float discH = 0.2f * r;
+    for (int row = 0; row < j.rows; ++row) {
+        const float rowX = fx + (static_cast<float>(row) - 0.5f * static_cast<float>(j.rows - 1)) * depth * 0.48f;
+        const float length = depth * (j.rows > 1 ? 0.4f : 0.7f);
+        for (int slot = 0; slot < j.slots; ++slot) {
+            const float a = slotAngle(row, slot, j.slots);
+            const float near = std::sin(a); // towards you
+            if (near < 0.15f)
+                continue;
+            const float y = cy - std::cos(a) * r;
+            const float tall = discH * (0.5f + 0.5f * near);
+            rectangle(canvas, rowX - length / 2.0f - 3.0f, y - tall / 2.0f - 2.0f, length + 6.0f, tall + 4.0f, {0.0f, 0.0f, 0.0f, 1.0f}, {}, 0.0f);
+            canvas.line({rowX - length / 2.0f - 3.0f, y}, {rowX + length / 2.0f + 3.0f, y}, {0.6f, 0.6f, 0.65f, 0.5f}, 1.0f);
+            for (int d = 0; d < 2; ++d) {
+                const int index = (row * j.slots + slot) * 2 + d;
+                if (index >= discs)
+                    continue;
+                const auto k = static_cast<std::size_t>(index);
+                const float x = rowX - length / 2.0f + std::clamp(j.place[k], 0.0f, 1.0f) * length;
+                const float flash = std::min(1.0f, flash_[k]);
+                const Colour c = flash > 0.3f ? Colour{1.0f, 1.0f, 1.0f, 1.0f} : metal(headed, brightness(j.ring[k], 0.6f));
+                canvas.line({x, y - tall / 2.0f}, {x, y + tall / 2.0f}, c, 2.5f);
+            }
+            if (j.choke > 0.02f)
+                rectangle(canvas, rowX - length / 2.0f - 3.0f, y - tall / 2.0f - 2.0f, length + 6.0f, tall + 4.0f,
+                          withAlpha(kChokeColour, 0.5f * j.choke), {}, 0.0f);
+        }
+    }
+
+    // The other hand, hitting the skin (or the frame) where the strip says, then going back.
+    if (!strikes_.empty()) {
+        const Strike& s = strikes_.back();
+        const float since = static_cast<float>(seconds - s.at);
+        if (since < 0.35f) {
+            NodeView struck;
+            struck.type = NodeType::Striker;
+            struck.params = s.params;
+            const float place = std::clamp(placeOf(view, settingValue(struck, param::striker::Position)), 0.0f, 1.0f);
+            const float y = cy - place * synth::kStripRadius * r;
+            const float face = fx - depth / 2.0f;
+            const float u = since / 0.35f;
+            const float back = 70.0f * u * (2.0f - u);
+            const Vec2 palm{face - 10.0f - back, y};
+            fan(canvas, palm, superellipse(palm, {0.0f, -1.0f}, 20.0f, 9.0f, 2.2f), withAlpha(kSkin, 1.0f - u));
+            if (since < 0.15f)
+                canvas.circle({face, y}, 6.0f + 120.0f * since, withAlpha(kSkin, (1.0f - since / 0.15f) * s.velocity), 2.0f);
+        }
+    }
+
+    // The pad's side motion: a gauge.
+    const NodeView* sideNode = firstOfType(view, NodeType::Side);
+    const float side = touch != nullptr ? touch->side : sideNode != nullptr ? sideNode->control[0] : 0.0f;
+    const float gy = bottom - 12.0f, gx0 = x0 + 14.0f, gx1 = x0 + w - 14.0f;
+    canvas.line({gx0, gy}, {gx1, gy}, {1.0f, 1.0f, 1.0f, 0.25f}, 4.0f);
+    canvas.line({cx, gy - 5.0f}, {cx, gy + 5.0f}, {1.0f, 1.0f, 1.0f, 0.4f}, 1.0f);
+    canvas.disc({cx + std::clamp(side, -1.0f, 1.0f) * 0.5f * (gx1 - gx0), gy}, 5.0f, hsv(0.5f, 0.7f, 1.0f));
 }
 
 float InstrumentVisual::cardsTop(const InstrumentView& view) const {

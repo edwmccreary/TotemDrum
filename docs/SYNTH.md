@@ -11,7 +11,7 @@ calculation itself, so they change the sound the way they would on a real drum.
 | What the player does | Strike, Finger, Resting Hand, Pressure, Side Motion, Pedal |
 | Moving values | Random, LFO, Envelope |
 | Things that touch | Striker, Muting Hand, Force Input, Stop (the bottom cymbal of a hi-hat) |
-| Things that vibrate | Head (drum skin), Bar (marimba), Cymbal, Tube (air in a shell or tube), Noise, Rattle (snare wires, jingles) |
+| Things that vibrate | Head (drum skin), Bar (marimba), Cymbal, Tube (air in a shell or tube), Noise, Rattle (snare wires), Jingles (a tambourine's) |
 | Sound shaping | Filter, Drive, Output |
 
 `SynthPatch.cpp` lists every node's settings, ranges and units. There are four kinds of link:
@@ -60,6 +60,15 @@ calculation itself, so they change the sound the way they would on a real drum.
   has its strip split: `DrumMachine` sends the finger there as the pedal (0 = none or at the top of the zone, 1 = at
   the bottom), and the rest of the strip as if it were the whole strip. A strike that lands on the pedal plays nothing
   else; the pedal makes its own sound.
+* **Jingles** are a tambourine's: pairs of thin discs on pins in slots round the frame (`Slots` per row, 1 or 2
+  `Rows`, the second row between the first one's slots). The hand holds the frame (`Hand`, moved by side motion); the
+  frame follows it like a mass on a soft spring (a wrist). Along their pins the discs are free, but they grip them a
+  little: so they stay put while the frame moves gently, and are left behind when it speeds up or slows down quickly.
+  They clash with each other and with the ends of their slot (`Gap` apart); each clash rings both discs (two tones
+  each, near `Tone`, a little different for every disc, ringing for about `Ring`) and adds a short scrape of noise. A
+  disc lying against something rings shorter. A strike throws the frame at `Jolt`. `Choke` is fingers holding the
+  jingles: they hardly move and ring short. Side motion wakes a pad that has gone quiet, and `DrumMachine` sends a
+  tambourine's side motion whether it was struck or not (and shows that pad on the main screen).
 * **Force Input** is for the electronic mallet: `Engine::process()` takes a force signal in newtons per pad.
 * A pad has one instrument that keeps ringing, and new strikes add to it.
 
@@ -78,6 +87,8 @@ corrected to what they would have been. Only the hardness that `Edge` gave the s
 | Rock kick | 22", a pillow inside, a port in the front head: a short, punchy low thump (about 55 Hz) and a beater click. The strip is where the beater lands: bottom = dead centre, top = towards the rim (the pillow lies there, so it changes little). Press the pad to bury the beater: the harder, the shorter |
 | Jazz kick | 18", open, both heads whole: higher (about 80 Hz), tonal, rings on through the front head. Off-centre brings out the head's overtones; pressing buries the beater and chokes it |
 | Snare | Stick on the top skin, wires buzzing underneath. Brighter towards the rim |
+| Tambourine, Tambourine Double | 10", a skin, one or two rows of brass jingles. Move the pad side to side to shake it: gently does nothing, the faster, the more the jingles crash. Strike it to hit it: low on the strip in the middle (the skin's thump, few jingles), high by the rim (bright, more jingle). Press the pad to choke the jingles |
+| Headless Tambourine, Headless Double | A plastic ring with a handle and steel jingles (brighter, ringing longer). The same playing; a hit knocks the frame |
 | Hi-hat | Lowest third of the strip: the pedal. No finger: open, ringing. Finger at the top of the third: half open, sizzling. Lower: closed, a short "tsk", tighter the lower. Land quickly on it: the "chick". Above it: the stick, from the bell to the edge |
 
 These are calculated, not copied from recordings: change them by ear.
@@ -102,8 +113,9 @@ These are calculated, not copied from recordings: change them by ear.
 | `engine/synth/PercussionSynth.h` | The instrument on each pad. `PadRack.h` chooses between it and the sampler |
 | `engine/src/synth/ModeTable.cpp` | Vibration modes of a membrane, a bar and a cymbal |
 | `engine/src/synth/ModalBody.cpp` | Head, Bar and Cymbal |
+| `engine/src/synth/Jingles.cpp` | Jingles |
 | `engine/src/synth/Nodes.cpp` | All other nodes |
-| `engine/src/synth/Presets.cpp` | Hand drum, marimba, tabla dayan and bayan, rock and jazz kicks, snare, hi-hat |
+| `engine/src/synth/Presets.cpp` | Hand drum, marimba, tabla dayan and bayan, rock and jazz kicks, snare, hi-hat, tambourines |
 
 An edited patch is compiled on the control thread and swapped in. It takes over the state of the old one, so edits can
 be heard while the instrument rings.
@@ -113,12 +125,13 @@ be heard while the instrument rings.
 `totem_synth_lab` measures it, and `totem_synth_lab FOLDER` also writes demo WAV files. On the development laptop
 (i5-1135G7, release build) 8 pads take 3.5-4.1% of one core with the hand drum, tabla or snare, 0.9% with the
 marimba, and 6.7% with closed hi-hats (the most work: the cymbals touch all the time). The kicks were measured on
-the desktop PC: about 9-10% (rock) and 8% (jazz) for 8 pads.
+the desktop PC: about 9-10% (rock) and 8% (jazz) for 8 pads; tambourines shaken all the time on the desktop: 7-9%
+with one row of jingles, 11-14% with two.
 
 ## Stages
 
 1. **Done:** the engine, hand drum, marimba.
 2. **Done:** tabla (dayan and bayan as separate instruments) and snare.
-3. Tambourine.
+3. Tambourine: **done** (headed and headless, one or two rows of jingles).
 4. Hi-hat and kicks (rock and jazz): **done.** Crash: next.
 5. The node editor on the touch display.

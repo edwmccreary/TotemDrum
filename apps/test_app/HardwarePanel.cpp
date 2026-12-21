@@ -139,6 +139,9 @@ void HardwarePanel::press(ImVec2 mm) {
         pad_ = i;
         pressX_ = mm.x;
         side_ = 0.0f;
+        shaking_ = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0; // a hand on the pad, to shake a tambourine
+        if (shaking_)
+            return;
         setFinger(mm.y);
         fingerDown(i);
         return;
@@ -189,7 +192,8 @@ void HardwarePanel::toggleRest(ImVec2 mm) {
 void HardwarePanel::drag(ImVec2 mm) {
     if (grab_ != Grab::Pad)
         return;
-    setFinger(mm.y);
+    if (!shaking_)
+        setFinger(mm.y);
     const float dx = mm.x - pressX_;
     const float beyond = std::max(0.0f, std::abs(dx) - kSideDeadZone);
     const float side = std::copysign(std::min(1.0f, beyond / kSideFullDrag), dx);
@@ -202,8 +206,11 @@ void HardwarePanel::drag(ImVec2 mm) {
 void HardwarePanel::release() {
     if (grab_ == Grab::Pad) {
         const auto id = static_cast<std::uint16_t>(pad_);
-        clearFinger();
-        fingerUp(pad_);
+        if (!shaking_) {
+            clearFinger();
+            fingerUp(pad_);
+        }
+        shaking_ = false;
         if (side_ != 0.0f)
             surface_.inject({hal::ControlType::PadSide, id, 0.0f}); // the spring
         side_ = 0.0f;

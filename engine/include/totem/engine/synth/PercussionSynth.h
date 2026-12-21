@@ -27,6 +27,7 @@ public:
     int activeVoiceCount() const noexcept override;
 
     bool hasProgram(int pad) const noexcept { return pads_[static_cast<std::size_t>(pad)].program != nullptr; }
+    bool shaken(int pad) const noexcept { return hasProgram(pad) && pads_[static_cast<std::size_t>(pad)].program->shaken(); }
     // Replaces the instrument on a pad (nullptr = none). The old one isn't used any more after this.
     void setProgram(int pad, SynthProgram* program) noexcept;
     void setPadParam(int pad, PadParam param, float value) noexcept; // Gain, Pan and Tune

@@ -78,7 +78,14 @@ void PercussionSynth::setValue(int pad, ChannelKind kind, int control, float val
     if (kind != ChannelKind::Control)
         return;
     switch (control) { // 0 = not set
-    case kReleaseTimeControl: c.side = value > 0.0f ? 2.0f * value - 1.0f : 0.0f; break;
+    case kReleaseTimeControl: {
+        Pad& p = pads_[index(pad)];
+        const float before = currentControls(p).side;
+        c.side = value > 0.0f ? 2.0f * value - 1.0f : 0.0f;
+        if (p.program != nullptr && currentControls(p).side != before)
+            p.program->wake(); // it may shake a tambourine
+        break;
+    }
     case kHandAmountControl: c.handAmount = value; break;
     case kPositionControl:
         if (value > 0.0f)
@@ -177,6 +184,7 @@ void PercussionSynth::render(float* outL, float* outR, int numFrames) noexcept {
 void PercussionSynth::fillView(InstrumentView& view) noexcept {
     view.synth = valid(watched_) && hasProgram(watched_);
     view.nodeCount = view.bodyCount = 0;
+    view.jingles.id = 0;
     if (!view.synth)
         return;
     Pad& p = pads_[index(watched_)];

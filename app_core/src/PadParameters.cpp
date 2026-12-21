@@ -23,7 +23,8 @@ int nodeOrder(NodeType type) {
     case NodeType::Cymbal: return 0;
     case NodeType::Tube: return 1;
     case NodeType::Noise:
-    case NodeType::Rattle: return 2;
+    case NodeType::Rattle:
+    case NodeType::Jingles: return 2;
     case NodeType::Filter:
     case NodeType::Drive: return 3;
     case NodeType::Striker: return 4;
@@ -128,7 +129,7 @@ std::string formatParameter(const SynthPatch* patch, const PadSettings& settings
         if (const PatchNode* node = patch->findNode(target.node)) {
             const ParamInfo& info = nodeInfo(node->type).params[target.param];
             const float v = info.toValue(node->params[target.param]);
-            std::snprintf(text, sizeof(text), info.max >= 100.0f ? "%.0f %s" : "%.2f %s", v, info.unit);
+            std::snprintf(text, sizeof(text), info.whole || info.max >= 100.0f ? "%.0f %s" : "%.2f %s", v, info.unit);
         }
     }
     return text;

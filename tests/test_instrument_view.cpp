@@ -264,7 +264,8 @@ TEST_CASE("Hi-hat: the view tells how far apart the cymbals are, and the screen 
 }
 
 TEST_CASE("Main screen draws every instrument, a sample pad and no pad at all") {
-    for (const SynthPatch& patch : {makeHandDrum(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeMarimba(), makeRockKick(), makeJazzKick(), makeHiHat()}) {
+    for (const SynthPatch& patch : {makeHandDrum(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeMarimba(), makeRockKick(), makeJazzKick(), makeHiHat(),
+                                    makeTambourine(), makeTambourineDouble(), makeTambourineHeadless(), makeTambourineHeadlessDouble()}) {
         INFO(patch.name);
         auto program = compiled(patch);
         program->watch(true);
@@ -272,6 +273,7 @@ TEST_CASE("Main screen draws every instrument, a sample pad and no pad at all") 
         params.controls.handAmount = 0.5f;
         params.controls.pressure = 0.5f;
         params.controls.pedal = 0.3f; // a hi-hat half open
+        params.controls.side = 0.6f;  // a tambourine moved
         std::vector<float> l(800), r(800);
         app::InstrumentVisual visual;
         InstrumentView view;
@@ -336,4 +338,38 @@ TEST_CASE("Main screen: a kick shows the drum from the side as well, a one-heade
         CHECK(highestOnTheRight(kick) < 160.0f); // the shell, down from the top of the column
     }
     CHECK(highestOnTheRight(makeHandDrum()) > 300.0f); // only the cards
+}
+
+TEST_CASE("Main screen: a tambourine shows its jingles, and from the side the frame moving with the hand") {
+    for (const SynthPatch& patch : {makeTambourine(), makeTambourineHeadlessDouble()}) {
+        INFO(patch.name);
+        auto program = compiled(patch);
+        program->watch(true);
+        SynthProgram::RenderParams params;
+        std::vector<float> l(800), r(800);
+        app::InstrumentVisual visual;
+        InstrumentView view;
+        view.pad = 4;
+        view.synth = true;
+        float leftmost = 1e9f, rightmost = -1e9f;
+        float hardest = 0.0f;
+        for (int i = 0; i < 40; ++i) { // shaken to the right, then to the left
+            params.controls.side = i < 20 ? 1.0f : -1.0f;
+            program->wake();
+            program->render(params, l.data(), r.data(), 800);
+            program->fillView(view);
+            REQUIRE(view.jingles.id != 0);
+            for (float hit : view.jingles.hit)
+                hardest = std::max(hardest, hit);
+            RecordingCanvas canvas;
+            visual.draw(canvas, view, nullptr, i / 60.0);
+            CHECK(canvas.shapes > 40);
+            leftmost = std::min(leftmost, view.jingles.frame);
+            rightmost = std::max(rightmost, view.jingles.frame);
+        }
+        MESSAGE(patch.name, ": the frame went from ", leftmost, " to ", rightmost, " mm; hardest clash ", hardest, " m/s");
+        CHECK(rightmost > 30.0f);
+        CHECK(leftmost < -30.0f);
+        CHECK(hardest > 0.1f);
+    }
 }

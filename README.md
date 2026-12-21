@@ -57,7 +57,8 @@ The **Hardware** window represents the front panel and is played with the mouse:
 | Hold                         | Pressure rises to full in about a second                     |
 | Drag up/down                 | Slide the finger. With note repeat on: 1/8 (bottom), 1/16 (middle), 1/32 (top) |
 | Right-click a touch pad      | Leave a resting finger there, or take it away                |
-| Drag left/right              | Left dampens the sound, right lets it ring out               |
+| Drag left/right              | Left dampens the sound, right lets it ring out (a tambourine: shakes it) |
+| Shift + drag left/right      | Move a touch pad side to side without striking it: shakes a tambourine |
 | Click a pad button (1-8)     | Switch the pad above between sequencer mode and free play (lit = free play). In pad control and edit mode: choose a pad or page |
 | F1 (or Numpad 1)             | Note repeat on/off                                           |
 | F2 (or Numpad 2)             | Pad control mode on/off                                      |
@@ -79,7 +80,10 @@ The **Hardware** window represents the front panel and is played with the mouse:
   are pressed together and sparks when they clash; on the right it is drawn from the side, opening and closing, with
   its pedal and a gauge of the pedal part of the strip. A kick is also drawn from the side: the pedal swinging the
   beater in (held against the head while it is buried), both heads bending, the air inside glowing, the port and the
-  pillow on the rock kick. A sample pad shows its touch strip as a box: fingers, pressure
+  pillow on the rock kick. A tambourine shows its skin (or the open ring and its handle), the frame, and the jingles
+  glowing as they ring, with rays at each clash and lavender while pressing chokes them; on the right it is drawn from
+  the side: the arm moving it, the frame following a little behind, the jingles sliding in their slots, the other hand
+  hitting it, the frame's acceleration and a gauge of the pad's side motion. A sample pad shows its touch strip as a box: fingers, pressure
   as colour, side motion as movement.
   Full description: `app_core/include/totem/app/InstrumentVisual.h`.
 
@@ -95,11 +99,14 @@ The **Hardware** window represents the front panel and is played with the mouse:
 records it afresh; the pad switches back to sequencer mode.
 
 The **Test App** window has two tabs. *Sounds* sets the scale and root note for pad control, and chooses a sample or an
-instrument (hand drum, marimba, tabla dayan and bayan, rock and jazz kicks, snare, hi-hat) for each pad, with sliders for its settings and
+instrument (hand drum, marimba, tabla dayan and bayan, rock and jazz kicks, snare, hi-hat, four tambourines) for each pad, with sliders for its settings and
 links. **Hi-hat:** the lowest third of its strip (shaded on the panel) is the pedal: no finger there is open, a finger
 at the top of the third lets the cymbals just touch (half open, they sizzle), lower presses them shut, and landing
 quickly on it makes the "chick". The rest of the strip is the cymbal, from the bell to the edge. With the keyboard the
-bottom key holds the pedal shut while the middle and top keys play.
+bottom key holds the pedal shut while the middle and top keys play. **Tambourine** (headed or headless, one or two rows
+of jingles; the *Tambourines on 5-8* button puts all four on pads 5-8): move the touch pad side to side to shake it
+(Shift + drag, so the click doesn't strike it), strike it to hit it with the other hand, low on the strip in the middle
+(more skin, fewer jingles), high by the rim (more jingle). Hold the pad down to choke the jingles.
 *Status* shows what the drum machine receives.
 Use the Release build for playing: Debug is several times slower.
 

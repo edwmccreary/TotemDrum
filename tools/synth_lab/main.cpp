@@ -177,6 +177,60 @@ Stereo kickDemo(const SynthPatch& patch) {
     return out;
 }
 
+// Plays with the side motion (and pressure) following `side(t)`, updated every 64 samples as the
+// hardware would send it.
+template <class Side>
+void shake(SynthProgram& program, SynthProgram::RenderParams& p, Stereo& out, double seconds, Side side) {
+    const int blocks = static_cast<int>(seconds * kRate / kBufferFrames);
+    for (int b = 0; b < blocks; ++b) {
+        p.controls.side = std::clamp(static_cast<float>(side(b * kBufferFrames / static_cast<double>(kRate))), -1.0f, 1.0f);
+        program.wake();
+        play(program, p, out, static_cast<double>(kBufferFrames) / kRate);
+    }
+    p.controls.side = 0.0f;
+}
+
+// Tambourine: hits soft to hard; the middle to the rim; shaking gently to hard; shaking with the
+// jingles held; then a groove: shaken in 16ths, struck on 2 and 4.
+Stereo tambourineDemo(const SynthPatch& patch) {
+    constexpr double kTwoPi = 6.283185307179586;
+    auto program = compiled(patch);
+    SynthProgram::RenderParams p;
+    Stereo out;
+    p.controls.position = 0.6f;
+    for (float velocity : {0.2f, 0.4f, 0.6f, 0.8f, 1.0f}) {
+        program->strike(velocity);
+        play(*program, p, out, 0.6);
+    }
+    for (float position : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+        p.controls.position = position;
+        program->strike(0.8f);
+        play(*program, p, out, 0.6);
+    }
+    for (double size : {0.2, 0.5, 1.0}) { // 5 shakes a second
+        shake(*program, p, out, 1.6, [&](double t) { return size * std::sin(kTwoPi * 5.0 * t); });
+        play(*program, p, out, 0.5);
+    }
+    for (float press : {0.4f, 1.0f}) {
+        p.controls.pressure = press;
+        shake(*program, p, out, 1.2, [](double t) { return std::sin(kTwoPi * 5.0 * t); });
+        p.controls.pressure = 0.0f;
+        play(*program, p, out, 0.4);
+    }
+    p.controls.position = 0.8f;
+    for (int bar = 0; bar < 2; ++bar)
+        for (int beat = 0; beat < 4; ++beat) { // 120 bpm
+            if (beat % 2 == 1)
+                program->strike(0.9f);
+            shake(*program, p, out, 0.5, [](double t) { // a quick push each 16th, back and forth
+                const double sixteenth = 0.125, u = std::fmod(t, 2.0 * sixteenth) / sixteenth;
+                return u < 1.0 ? 0.8 * std::sin(0.5 * kTwoPi * u) : -0.8 * std::sin(0.5 * kTwoPi * (u - 1.0));
+            });
+        }
+    play(*program, p, out, 1.0);
+    return out;
+}
+
 void speedTest(const SynthPatch& patch) {
     constexpr int kPads = 8;
     constexpr double kSeconds = 10.0;
@@ -197,6 +251,10 @@ void speedTest(const SynthPatch& patch) {
             if (b % 94 == i * 10) // every pad struck 8 times a second
                 pads[static_cast<std::size_t>(i)]->strike(0.9f);
             p.controls.position = 0.2f + 0.001f * static_cast<float>(b % 94); // a moving finger
+            if (patch.findType(NodeType::Jingles) != nullptr) { // shaken all the time: the most work
+                p.controls.side = static_cast<float>(std::sin(6.283185307 * 6.0 * b * kBufferFrames / kRate));
+                pads[static_cast<std::size_t>(i)]->wake();
+            }
             pads[static_cast<std::size_t>(i)]->render(p, l.data(), r.data(), kBufferFrames);
         }
         worst = std::max(worst, std::chrono::duration<double>(Clock::now() - t).count());
@@ -218,15 +276,18 @@ int main(int argc, char** argv) {
         std::printf("wrote %s\n", argv[1]);
         return 0;
     }
-    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeRockKick(), makeJazzKick(), makeHiHat()}) {
+    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeRockKick(),
+                                    makeJazzKick(), makeHiHat(), makeTambourine(), makeTambourineDouble(),
+                                    makeTambourineHeadless(), makeTambourineHeadlessDouble()}) {
         speedTest(patch);
         if (argc > 1) {
             std::filesystem::create_directories(argv[1]);
             const bool hiHat = patch.findType(NodeType::Pedal) != nullptr;
             const bool kick = std::count_if(patch.nodes.begin(), patch.nodes.end(),
                                             [](const PatchNode& n) { return n.type == NodeType::Head; }) == 2;
+            const bool tambourine = patch.findType(NodeType::Jingles) != nullptr;
             writeWav(std::filesystem::path(argv[1]) / (patch.name + ".wav"),
-                     hiHat ? hiHatDemo(patch) : kick ? kickDemo(patch) : demo(patch));
+                     hiHat ? hiHatDemo(patch) : kick ? kickDemo(patch) : tambourine ? tambourineDemo(patch) : demo(patch));
         }
     }
     return 0;

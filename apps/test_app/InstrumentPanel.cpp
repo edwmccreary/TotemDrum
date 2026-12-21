@@ -23,6 +23,14 @@ void useInstrument(app::DrumMachine& machine, int pad, const SynthPatch& patch, 
 }
 
 bool settingSlider(const ParamInfo& info, float& normalised) {
+    if (info.whole) { // a count: whole steps only
+        int count = static_cast<int>(info.toValue(normalised));
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+        if (!ImGui::SliderInt(info.name, &count, static_cast<int>(info.min), static_cast<int>(info.max)))
+            return false;
+        normalised = info.toNormalised(static_cast<float>(count));
+        return true;
+    }
     float value = info.toValue(normalised);
     char format[32];
     std::snprintf(format, sizeof(format), "%%.%df %s", info.max >= 1000.0f ? 0 : info.max > 20.0f ? 1 : 2, info.unit);
@@ -121,6 +129,13 @@ void InstrumentPanel::draw(app::DrumMachine& machine) {
         useInstrument(machine, 0, makeRockKick(), 0.0f);
         useInstrument(machine, 1, makeJazzKick(), 0.0f);
     }
+    ImGui::SameLine();
+    if (ImGui::Button("Tambourines on 5-8")) { // Shift + drag a pad sideways to shake it
+        useInstrument(machine, 4, makeTambourine(), 0.0f);
+        useInstrument(machine, 5, makeTambourineDouble(), 0.0f);
+        useInstrument(machine, 6, makeTambourineHeadless(), 0.0f);
+        useInstrument(machine, 7, makeTambourineHeadlessDouble(), 0.0f);
+    }
 
     for (int i = 0; i < kNumPads; ++i) {
         char label[8];
@@ -157,6 +172,14 @@ void InstrumentPanel::draw(app::DrumMachine& machine) {
             useInstrument(machine, pad_, makeSnare(), 0.0f);
         if (ImGui::Selectable("Hi-Hat"))
             useInstrument(machine, pad_, makeHiHat(), 0.0f);
+        if (ImGui::Selectable("Tambourine"))
+            useInstrument(machine, pad_, makeTambourine(), 0.0f);
+        if (ImGui::Selectable("Tambourine Double"))
+            useInstrument(machine, pad_, makeTambourineDouble(), 0.0f);
+        if (ImGui::Selectable("Headless Tambourine"))
+            useInstrument(machine, pad_, makeTambourineHeadless(), 0.0f);
+        if (ImGui::Selectable("Headless Double"))
+            useInstrument(machine, pad_, makeTambourineHeadlessDouble(), 0.0f);
         ImGui::EndCombo();
     }
     float pitch = machine.padPitch(pad_);

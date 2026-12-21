@@ -113,6 +113,7 @@ void SynthProgram::render(const RenderParams& params, float* outL, float* outR, 
 void SynthProgram::fillView(InstrumentView& view) noexcept {
     view.nodeCount = 0;
     view.bodyCount = 0;
+    view.jingles.id = 0;
     for (const auto& node : nodes_) {
         if (view.nodeCount == kMaxPatchNodes)
             break;
@@ -139,6 +140,8 @@ void SynthProgram::fillView(InstrumentView& view) noexcept {
         if ((node->type == NodeType::Head || node->type == NodeType::Bar || node->type == NodeType::Cymbal) &&
             view.bodyCount < kMaxViewBodies)
             static_cast<const synth::ModalBody&>(*node).fillView(view.bodies[static_cast<std::size_t>(view.bodyCount++)]);
+        if (node->type == NodeType::Jingles && view.jingles.id == 0)
+            static_cast<synth::Jingles&>(*node).fillView(view.jingles);
     }
 }
 
@@ -176,6 +179,7 @@ std::unique_ptr<SynthProgram> compilePatch(const SynthPatch& patch, std::string&
     for (const PatchNode* n : order) {
         program->nodes_.push_back(synth::makeNode(*n));
         program->hasForceInput_ |= n->type == NodeType::ForceInput;
+        program->shaken_ |= n->type == NodeType::Jingles;
     }
     auto find = [&program](std::uint16_t id) -> synth::Node& {
         return **std::find_if(program->nodes_.begin(), program->nodes_.end(), [id](const auto& n) { return n->id == id; });

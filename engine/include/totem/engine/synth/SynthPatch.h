@@ -15,6 +15,7 @@ namespace totem {
 // What can be linked to what:
 //   Trigger  a strike sets something off        (Strike -> Striker, Noise, Envelope)
 //   Control  a changing value moves a setting   (Finger position -> any setting of any node)
+//   Trigger  also Strike -> Jingles: the hit jolts the tambourine's frame
 //   Contact  something touches something        (Striker, Muting Hand, Force Input, Stop -> Head, Bar, Cymbal)
 //   Sound    audio                              (Head -> Tube -> Output)
 // Links may not form a circle.
@@ -48,7 +49,8 @@ enum class NodeType : std::uint8_t {
     Cymbal,
     Tube, // air in a tube, drum shell or cavity
     Noise,
-    Rattle, // buzzes while the sound it hears is loud enough: snare wires, jingles
+    Rattle, // buzzes while the sound it hears is loud enough: snare wires
+    Jingles, // a tambourine's jingles, thrown about in their slots as the frame moves
     // Sound shaping
     Filter,
     Drive,
@@ -65,6 +67,7 @@ struct ParamInfo {
     float max;
     float initial;
     bool logarithmic;
+    bool whole = false; // a count (slots, rows): toValue() gives whole numbers only
 
     // Settings are stored, and moved by links, as 0..1 ("normalised").
     float toValue(float normalised) const noexcept;
@@ -150,6 +153,17 @@ namespace cymbal { enum { Cascade = param::body::Centre + 1, Wander, WashDecay }
 namespace tube { enum { Pitch, Decay, Overtones, Shape, FollowPitch }; }
 namespace noise { enum { Attack, Decay, Tone, Focus }; }
 namespace rattle { enum { Tone, Focus, Gap, Release }; }
+// Jingles: pairs of metal discs on pins in slots round a tambourine's frame. The hand holds the
+// frame (Hand: where it is, moved by side motion); the discs slide on their pins, so they only
+// move when the frame speeds up or slows down faster than they grip their pins, and clash with
+// each other and the ends of the slots. Each clash rings the two discs.
+//   Tone   the main pitch of the discs (each pair a little different)
+//   Ring   how long a disc rings after a clash
+//   Slots  per row; Rows 1 or 2 (a second row, staggered)
+//   Gap    how far a pair can slide in its slot
+//   Jolt   how fast a hit on the pad throws the frame
+//   Choke  fingers holding the jingles: they ring shorter and hardly move
+namespace jingles { enum { Tone, Ring, Slots, Rows, Gap, Hand, Jolt, Choke }; }
 namespace filter { enum { Cutoff, Resonance, Shape }; }
 namespace drive { enum { Amount }; }
 namespace output { enum { Level, Pan }; }
@@ -164,5 +178,11 @@ SynthPatch makeMarimba(); // pad pitch 0 = C4
 SynthPatch makeRockKick(); // 22", pillow, ported front head: short and punchy
 SynthPatch makeJazzKick(); // 18", open, both heads whole: tonal, rings
 SynthPatch makeHiHat();   // the lowest third of the strip is the pedal
+// Tambourines: side motion shakes them, the strip is where the hand lands (centre to rim),
+// pressing chokes the jingles.
+SynthPatch makeTambourine();           // 10", a head, one row of jingles
+SynthPatch makeTambourineDouble();     // 10", a head, two rows
+SynthPatch makeTambourineHeadless();   // a ring with a grip, one row
+SynthPatch makeTambourineHeadlessDouble();
 
 } // namespace totem

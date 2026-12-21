@@ -514,6 +514,20 @@ TEST_CASE("Drum machine: a hi-hat's pedal is the lowest third of its strip") {
     CHECK(pad.handPosition == doctest::Approx(0.1));
 }
 
+TEST_CASE("Drum machine: a tambourine is shaken by side motion") {
+    hal::SimControlSurface surface;
+    app::DrumMachine machine(surface);
+    std::string error;
+    REQUIRE(machine.setPadPatch(4, makeTambourine(), error));
+    CHECK(machine.shakes(4));
+    CHECK_FALSE(machine.shakes(1));
+    surface.inject({hal::ControlType::PadSide, 4, 0.7f}); // a hand on the pad, no strike
+    machine.update();
+    CHECK(machine.touchPad(4).side == doctest::Approx(0.7));
+    machine.clearPadPatch(4);
+    CHECK_FALSE(machine.shakes(4));
+}
+
 TEST_CASE("Finger position and a resting hand are recorded and played back") {
     Rig rig;
     Song song = Song::makeDefault();

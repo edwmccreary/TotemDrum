@@ -325,6 +325,66 @@ private:
     std::array<float, kBlock> clash_{}; // N, while the body runs: becomes sound[0] in the next block
 };
 
+// A tambourine's jingles: pairs of thin metal discs threaded on pins, in slots round the frame. The
+// hand holds the frame, which follows it a little softly (a wrist is not rigid); a hit on the pad
+// throws it. Along the pins the discs are free: they keep moving while the frame speeds up or slows
+// down, unless that is gentle enough for them to grip their pins, so they slide, clash together
+// and hit the ends of their slot. Every clash rings both discs (two tones each, a little different
+// for every disc) and adds a short scrape of noise; a disc lying against something rings shorter.
+class Jingles final : public Node {
+public:
+    static constexpr int kModes = 2; // per disc
+    static constexpr float kKick = 0.25f; // ring per m/s of clash
+
+    explicit Jingles(const PatchNode& node);
+    void silence() noexcept override;
+    void adopt(const Node& old) noexcept override;
+    bool sounding() const noexcept override;
+    void fillView(JinglesView& view) noexcept; // and starts collecting the next view's clashes
+
+protected:
+    void settingsChanged(const Context& c) noexcept override;
+    void trigger(float velocity, const Context& c) noexcept override;
+    void process(const Context& c) noexcept override;
+
+private:
+    using Discs = std::array<float, kMaxJingles>;
+    using Modes = std::array<float, kMaxJingles * kModes>;
+
+    void ring(int disc, float speed, float direction) noexcept;
+    void updateTuning() noexcept;
+
+    int discs_ = 0; // in use
+    int slots_ = 0;
+    int rows_ = 1;
+    float gap_ = 0.006f;   // m
+    float target_ = 0.0f;  // m: the hand, at the end of this block
+    float hand_ = 0.0f;    // at its start
+    bool placed_ = false;  // the frame has been put in the hand
+    float frame_ = 0.0f;   // m
+    float speed_ = 0.0f;   // m/s of the frame
+    float acceleration_ = 0.0f; // the strongest since the last view
+    float dt_ = 1.0f / 48000.0f;
+    double rate_ = 48000.0;
+    // Per disc: where it is in its slot (m from its lower end), its speed along the pin, what it
+    // is made like, the hardest clash since the last view, and how much its ring dies each sample
+    // while it lies against something.
+    Discs x_{}, v_{}, tone_{}, second_{}, length_{}, loud_{}, hit_{};
+    float bounce_ = 1.0f;  // how much of a clash's bounce the fingers leave
+    float viscous_ = 0.0f; // 1/s
+    float kickScale_ = 1.0f;
+    float lying_ = 1.0f;    // ring kept per sample while lying against something
+    float choked_ = 1.0f;   // by the fingers, per sample
+    // The discs' tones, as for a Tube: each turns around a circle that shrinks.
+    Modes re_{}, im_{}, turnRe_{}, turnIm_{};
+    float tunedTone_ = -1.0f, tunedRing_ = -1.0f;
+    double tunedRate_ = 0.0;
+    // The scrape: band-passed noise, as loud as the clashes lately.
+    float scrape_ = 0.0f, scrapeDecay_ = 0.0f;
+    float bandG_ = 0.0f, bandK_ = 1.0f, bandA1_ = 0.0f, bandA2_ = 0.0f, bandA3_ = 0.0f, s1_ = 0.0f, s2_ = 0.0f;
+    std::uint32_t random_ = 0x51ED270Bu;
+};
+
 class OutputNode final : public Node {
 public:
     using Node::Node;

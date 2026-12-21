@@ -365,6 +365,103 @@ SynthPatch makeJazzKick() {
                      .level = -19.0f});
 }
 
+// Tambourine: a 10" frame with pairs of jingles in slots round it, held in one hand.
+//   Side motion  moves the hand along the frame's axis: shaking it throws the jingles about
+//   Strike       the other hand hits it: the skin's thump (headed) or the frame's knock
+//                (headless), and the frame is jolted, so the jingles crash
+//   Strip        where the hand lands: bottom = the middle (deeper; the skin gives, so the frame
+//                is jolted less and fewer jingles sound), top = by the rim (brighter, more jingle)
+//   Pressure     fingers grab the jingles: they ring shorter and hardly move
+namespace {
+struct TambourineKind {
+    const char* name;
+    bool head;
+    int rows;
+    float tone, ring, gap; // jingles
+    float jolt, joltRim;   // m/s the frame is thrown at the centre, and at the rim
+    float bodyLevel;       // the skin or the frame against the jingles
+    float level;           // dB
+};
+
+SynthPatch makeTambourine(const TambourineKind& k) {
+    Builder b;
+    b.patch.name = k.name;
+    const auto strike = b.add(NodeType::Strike, 0.05f, 0.1f);
+    const auto finger = b.add(NodeType::Finger, 0.05f, 0.3f);
+    const auto pressure = b.add(NodeType::Pressure, 0.05f, 0.5f);
+    const auto side = b.add(NodeType::Side, 0.05f, 0.7f);
+    const auto hand = b.add(NodeType::Striker, 0.3f, 0.2f);
+    const auto body = b.add(k.head ? NodeType::Head : NodeType::Bar, 0.55f, 0.25f);
+    const auto jingles = b.add(NodeType::Jingles, 0.55f, 0.6f);
+    const auto output = b.add(NodeType::Output, 0.95f, 0.4f);
+
+    auto& p = b.patch;
+    p.set(hand, param::striker::Hardness, k.head ? 0.6f : 0.7f); // palm and knuckles
+    p.set(hand, param::striker::Weight, 10.0f);
+    p.set(hand, param::striker::Position, 0.0f); // all of it comes from the finger
+    p.set(hand, param::striker::Width, k.head ? 0.12f : 0.05f);
+    p.set(hand, param::striker::Edge, 0.4f);   // harder at the rim
+    p.set(hand, param::striker::Damping, 0.6f);
+    p.set(hand, param::striker::Speed, 4.0f);
+    if (k.head) { // a thin skin on a shallow open frame: a short, papery thump
+        p.set(body, param::body::Pitch, 240.0f);
+        p.set(body, param::body::Decay, 0.25f);
+        p.set(body, param::body::HighDamping, 0.45f);
+        p.set(body, param::body::Weight, 20.0f);
+        p.set(body, param::body::Tension, 1.0f);
+        p.set(body, param::body::Glide, 30.0f);
+    } else { // the frame itself, a plastic ring: a short knock
+        p.set(body, param::body::Pitch, 650.0f);
+        p.set(body, param::body::Decay, 0.06f);
+        p.set(body, param::body::HighDamping, 0.6f);
+        p.set(body, param::body::Weight, 80.0f);
+        p.set(body, param::body::Overtones, 0.0f); // Tuning: a plain bar's overtones
+    }
+    p.set(body, param::body::Centre, 0.0f); // the strip runs from the middle out
+    p.set(jingles, param::jingles::Tone, k.tone);
+    p.set(jingles, param::jingles::Ring, k.ring);
+    p.set(jingles, param::jingles::Slots, 8.0f);
+    p.set(jingles, param::jingles::Rows, static_cast<float>(k.rows));
+    p.set(jingles, param::jingles::Gap, k.gap);
+    p.set(jingles, param::jingles::Hand, 0.0f);
+    p.set(jingles, param::jingles::Jolt, k.jolt);
+    p.set(jingles, param::jingles::Choke, 0.0f);
+    p.set(output, param::output::Level, k.level);
+
+    const ParamInfo& jolt = nodeInfo(NodeType::Jingles).params[param::jingles::Jolt];
+    b.link(strike, 0, hand);
+    b.link(strike, 0, jingles);
+    b.link(finger, 0, hand, param::striker::Position);
+    b.link(finger, 0, jingles, param::jingles::Jolt, jolt.toNormalised(k.joltRim) - jolt.toNormalised(k.jolt));
+    b.link(pressure, 0, jingles, param::jingles::Choke);
+    b.link(side, 0, jingles, param::jingles::Hand, 0.5f); // the whole travel: 40 mm each way
+    b.link(hand, 0, body);
+    b.link(body, 0, output, 0, k.bodyLevel);
+    b.link(jingles, 0, output);
+    return p;
+}
+} // namespace
+
+SynthPatch makeTambourine() {
+    return makeTambourine({.name = "Tambourine", .head = true, .rows = 1, .tone = 5000.0f, .ring = 300.0f, .gap = 6.0f,
+                           .jolt = 0.4f, .joltRim = 1.6f, .bodyLevel = 1.0f, .level = -13.0f});
+}
+
+SynthPatch makeTambourineDouble() {
+    return makeTambourine({.name = "Tambourine Double", .head = true, .rows = 2, .tone = 5000.0f, .ring = 300.0f, .gap = 6.0f,
+                           .jolt = 0.4f, .joltRim = 1.6f, .bodyLevel = 1.0f, .level = -15.0f});
+}
+
+SynthPatch makeTambourineHeadless() { // steel jingles: brighter, they ring longer
+    return makeTambourine({.name = "Headless Tambourine", .head = false, .rows = 1, .tone = 6500.0f, .ring = 450.0f, .gap = 6.0f,
+                           .jolt = 0.7f, .joltRim = 1.6f, .bodyLevel = 0.4f, .level = -13.0f});
+}
+
+SynthPatch makeTambourineHeadlessDouble() {
+    return makeTambourine({.name = "Headless Double", .head = false, .rows = 2, .tone = 6500.0f, .ring = 450.0f, .gap = 6.0f,
+                           .jolt = 0.7f, .joltRim = 1.6f, .bodyLevel = 0.4f, .level = -15.0f});
+}
+
 // Hi-hat: two cymbals on a rod, the top one moved by a pedal. The lowest third of the strip is the
 // pedal (DrumMachine sends the finger there as Pedal, and the rest of the strip as the hat):
 // no finger is open, the finger at the top of the third just closes it, lower presses it shut.

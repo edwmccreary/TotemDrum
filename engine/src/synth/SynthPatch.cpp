@@ -9,6 +9,7 @@ namespace {
 
 constexpr bool kLog = true;
 constexpr bool kLinear = false;
+constexpr bool kWhole = true;
 
 constexpr OutputInfo kStrikeOut[] = {{"Hit", PortKind::Trigger}, {"Velocity", PortKind::Control}};
 constexpr OutputInfo kFingerOut[] = {{"Position", PortKind::Control}, {"Size", PortKind::Control}};
@@ -82,6 +83,14 @@ constexpr ParamInfo kRattleParams[] = {{"Tone", "Hz", 500.0f, 16000.0f, 6000.0f,
                                        {"Focus", "", 0.0f, 1.0f, 0.1f, kLinear},
                                        {"Gap", "", 0.0f, 0.2f, 0.02f, kLinear}, // quieter than this: silent
                                        {"Release", "ms", 2.0f, 500.0f, 40.0f, kLog}};
+constexpr ParamInfo kJinglesParams[] = {{"Tone", "Hz", 1500.0f, 12000.0f, 5500.0f, kLog},
+                                        {"Ring", "ms", 20.0f, 3000.0f, 300.0f, kLog},
+                                        {"Slots", "", 2.0f, 12.0f, 8.0f, kLinear, kWhole},
+                                        {"Rows", "", 1.0f, 2.0f, 1.0f, kLinear, kWhole},
+                                        {"Gap", "mm", 0.5f, 20.0f, 6.0f, kLog},
+                                        {"Hand", "mm", -40.0f, 40.0f, 0.0f, kLinear}, // where the hand holds the frame
+                                        {"Jolt", "m/s", 0.0f, 3.0f, 0.8f, kLinear},  // a hit throws the frame this fast
+                                        {"Choke", "", 0.0f, 1.0f, 0.0f, kLinear}};
 constexpr ParamInfo kFilterParams[] = {{"Cutoff", "Hz", 20.0f, 18000.0f, 2000.0f, kLog},
                                        {"Resonance", "", 0.0f, 1.0f, 0.2f, kLinear},
                                        {"Shape", "", 0.0f, 1.0f, 0.0f, kLinear}}; // 0 low, 0.5 band, 1 high pass
@@ -110,6 +119,7 @@ const NodeInfo kNodes[] = {
     {"Tube", kTubeParams, kSoundOut, false, false, true},
     {"Noise", kNoiseParams, kSoundOut, true},
     {"Rattle", kRattleParams, kSoundOut, false, false, true},
+    {"Jingles", kJinglesParams, kSoundOut, true},
     {"Filter", kFilterParams, kSoundOut, false, false, true},
     {"Drive", kDriveParams, kSoundOut, false, false, true},
     {"Output", kOutputParams, {}, false, false, true},
@@ -131,11 +141,12 @@ bool reaches(const SynthPatch& patch, std::uint16_t from, std::uint16_t to, int 
 
 float ParamInfo::toValue(float normalised) const noexcept {
     const float n = std::clamp(normalised, 0.0f, 1.0f);
-    return logarithmic ? min * std::pow(max / min, n) : min + (max - min) * n;
+    const float value = logarithmic ? min * std::pow(max / min, n) : min + (max - min) * n;
+    return whole ? std::round(value) : value;
 }
 
 float ParamInfo::toNormalised(float value) const noexcept {
-    const float v = std::clamp(value, min, max);
+    const float v = std::clamp(whole ? std::round(value) : value, min, max);
     return logarithmic ? std::log(v / min) / std::log(max / min) : (v - min) / (max - min);
 }
 

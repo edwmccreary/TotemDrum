@@ -561,13 +561,124 @@ TEST_CASE("Kick: a hard hit starts sharp and settles; rock is short, jazz rings"
     CHECK(rms(rock, 0.3, 0.6) / peak(rock) < 0.25 * rms(jazz, 0.3, 0.6) / peak(jazz));
 }
 
+// Plays with the side motion following side(t), sent every 64 samples as the hardware would.
+template <class Side>
+Signal shaken(Player& player, double seconds, Side side) {
+    Signal out;
+    const int blocks = static_cast<int>(seconds * kRate / 64.0);
+    for (int b = 0; b < blocks; ++b) {
+        player.params.controls.side = static_cast<float>(side(b * 64.0 / kRate));
+        player.program->wake();
+        player.render(out, 64);
+    }
+    return out;
+}
+
+TEST_CASE("Tambourine: shaking throws the jingles about, holding it still or moving it gently does not") {
+    constexpr double kTwoPi = 6.283185307179586;
+    for (const SynthPatch& patch : {makeTambourine(), makeTambourineDouble(), makeTambourineHeadless(), makeTambourineHeadlessDouble()}) {
+        INFO(patch.name);
+        auto shake = [&](double size, double hz, float pressure = 0.0f) {
+            Player player(patch);
+            player.params.controls.pressure = pressure;
+            return shaken(player, 2.0, [&](double t) { return size * std::sin(kTwoPi * hz * t); });
+        };
+        const Signal still = shake(0.0, 5.0), slow = shake(0.5, 0.5), gentle = shake(0.3, 5.0), hard = shake(1.0, 5.0);
+        const Signal held = shake(1.0, 5.0, 1.0f);
+        MESSAGE(patch.name, ": rms still ", rms(still, 0.0, 2.0), ", slow ", rms(slow, 0.0, 2.0), ", gentle ", rms(gentle, 0.0, 2.0),
+                ", hard ", rms(hard, 0.0, 2.0), ", hard but held ", rms(held, 0.0, 2.0), "; brightness ", brightness(hard));
+        CHECK(peak(still) == 0.0f);
+        CHECK(peak(slow) < 1e-4f); // the discs grip their pins
+        CHECK(rms(gentle, 0.0, 2.0) > 0.005);
+        CHECK(rms(hard, 0.0, 2.0) > 1.4 * rms(gentle, 0.0, 2.0));
+        CHECK(rms(held, 0.0, 2.0) < 0.3 * rms(hard, 0.0, 2.0)); // the fingers choke them
+        CHECK(brightness(hard) > 4000.0); // metal, not a drum
+        CHECK(peak(hard) < 1.3f);
+    }
+}
+
+TEST_CASE("Tambourine: a hit by the rim jingles more than one in the middle, a harder hit more still") {
+    for (const SynthPatch& patch : {makeTambourine(), makeTambourineDouble(), makeTambourineHeadless(), makeTambourineHeadlessDouble()}) {
+        INFO(patch.name);
+        auto hit = [&](float velocity, float position) {
+            Player player(patch);
+            player.params.controls.position = position;
+            return player.hit(velocity, 0.6);
+        };
+        const Signal middle = hit(0.8f, 0.0f), rim = hit(0.8f, 1.0f), soft = hit(0.3f, 0.6f), loud = hit(1.0f, 0.6f);
+        MESSAGE(patch.name, ": brightness middle ", brightness(middle), ", rim ", brightness(rim), "; peak soft ", peak(soft),
+                ", hard ", peak(loud));
+        CHECK(rms(rim, 0.0, 0.6) > 1.5 * rms(middle, 0.0, 0.6));
+        CHECK(peak(loud) > 3.0f * peak(soft));
+        if (patch.findType(NodeType::Head) != nullptr) // the skin's thump is lower than the jingles
+            CHECK(brightness(rim) > 1.5 * brightness(middle));
+    }
+    // Two rows: twice the jingles.
+    InstrumentView one, two;
+    for (auto [patch, view] : {std::pair{makeTambourine(), &one}, std::pair{makeTambourineDouble(), &two}}) {
+        Player player(patch);
+        player.hit(0.8f, 0.05);
+        player.program->fillView(*view);
+    }
+    CHECK(one.jingles.id != 0);
+    CHECK(one.jingles.rows == 1);
+    CHECK(two.jingles.rows == 2);
+    CHECK(one.jingles.slots == two.jingles.slots);
+    CHECK(std::any_of(one.jingles.hit.begin(), one.jingles.hit.end(), [](float h) { return h > 0.1f; }));
+}
+
+TEST_CASE("Tambourine: slots and rows are whole numbers") {
+    const NodeInfo& info = nodeInfo(NodeType::Jingles);
+    for (int p : {param::jingles::Slots, param::jingles::Rows}) {
+        const ParamInfo& setting = info.params[static_cast<std::size_t>(p)];
+        INFO(setting.name);
+        CHECK(setting.whole);
+        for (float n = 0.0f; n <= 1.0f; n += 0.01f) { // anywhere on a strip or slider
+            const float value = setting.toValue(n);
+            CHECK(value == std::round(value));
+        }
+        CHECK(setting.toValue(setting.toNormalised(setting.min + 0.4f)) == setting.min); // stored as the nearest count
+    }
+    CHECK_FALSE(info.params[param::jingles::Gap].whole);
+    SynthPatch patch = makeTambourine();
+    const auto jingles = patch.findType(NodeType::Jingles)->id;
+    patch.set(jingles, param::jingles::Slots, 6.6f);
+    CHECK(patch.get(jingles, param::jingles::Slots) == 7.0f);
+    Player player(patch);
+    InstrumentView view;
+    player.hit(0.5f, 0.01);
+    player.program->fillView(view);
+    CHECK(view.jingles.slots == 7);
+}
+
+TEST_CASE("Tambourine: side motion wakes a pad that has gone quiet") {
+    Engine engine;
+    engine.prepare(kRate);
+    auto program = compiled(makeTambourine());
+    std::vector<float> l(64), r(64);
+    auto send = [&](const Command& c) { REQUIRE(engine.pushCommand(CommandSource::Control, c)); };
+    send(cmd::setPadProgram(0, program.get()));
+    for (int i = 0; i < 100; ++i)
+        engine.process(l.data(), r.data(), 64);
+    float loudest = 0.0f;
+    for (int b = 0; b < 2000; ++b) { // shaken at 5 Hz, no strike
+        const double t = b * 64.0 / kRate;
+        send(cmd::padControl(0, kReleaseTimeControl, static_cast<float>(0.5 + 0.45 * std::sin(6.283185307 * 5.0 * t))));
+        std::fill(l.begin(), l.end(), 0.0f);
+        engine.process(l.data(), r.data(), 64);
+        loudest = std::max(loudest, peak(l));
+    }
+    CHECK(loudest > 0.05f);
+}
+
 TEST_CASE("Any settings stay stable") {
     std::mt19937 random(1);
     std::uniform_real_distribution<float> unit(0.0f, 1.0f);
     for (double rate : {44100.0, 48000.0, 96000.0})
         for (int round = 0; round < 60; ++round) {
             const bool alone = round % 3 == 0; // without a tube, which can go on collecting sound
-            const SynthPatch presets[] = {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeRockKick(), makeJazzKick(), makeHiHat()};
+            const SynthPatch presets[] = {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeRockKick(), makeJazzKick(), makeHiHat(),
+                                  makeTambourine(), makeTambourineDouble(), makeTambourineHeadless(), makeTambourineHeadlessDouble()};
             SynthPatch patch = alone ? Plain(std::array{NodeType::Head, NodeType::Bar, NodeType::Cymbal}[static_cast<std::size_t>(round / 3 % 3)]).patch
                                      : presets[static_cast<std::size_t>(round) % std::size(presets)];
             for (PatchNode& n : patch.nodes)
@@ -671,7 +782,8 @@ TEST_CASE("Force input: a measured push plays the drum") {
 }
 
 TEST_CASE("Preset loudness") {
-    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeRockKick(), makeJazzKick(), makeHiHat()})
+    for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeRockKick(), makeJazzKick(), makeHiHat(),
+                                  makeTambourine(), makeTambourineDouble(), makeTambourineHeadless(), makeTambourineHeadlessDouble()})
         for (float position : {0.1f, 0.3f, 0.5f}) {
             Player player(patch);
             player.params.controls.position = position;

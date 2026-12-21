@@ -391,7 +391,12 @@ void Engine::liveControl(int pad, int control, float value) noexcept {
                                                                                 : 0.001f;
     value = std::clamp(value, lowest, 1.0f);
     LivePad& p = livePads_[pad];
-    p.controls[static_cast<std::size_t>(known - std::begin(kPadControls))] = value;
+    float& stored = p.controls[static_cast<std::size_t>(known - std::begin(kPadControls))];
+    if (control == kReleaseTimeControl && value != stored && viewPad_ != pad && pads_.synth.shaken(pad)) {
+        viewPad_ = pad; // shaking a tambourine shows it, as a strike would
+        pads_.synth.watch(pad);
+    }
+    stored = value;
     pads_.setValue(pad, ChannelKind::Control, control, value, NoteSource::Live);
     if (recording_ && sequencerPlaying() && (isHandControl(control) ? !p.freePlay : isRecorded(pad)))
         postRecordEvent(EventType::RecordControl, pad, value, control);

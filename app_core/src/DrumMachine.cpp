@@ -150,6 +150,11 @@ float DrumMachine::pedalZone(int pad) const {
     return pedal != nullptr ? patch->get(pedal->id, param::pedal::Zone) : 0.0f;
 }
 
+bool DrumMachine::shakes(int pad) const {
+    const SynthPatch* patch = padPatch(pad);
+    return patch != nullptr && patch->findType(NodeType::Jingles) != nullptr;
+}
+
 bool DrumMachine::onPedal(int pad, const TouchPadState::Touch& touch) const { return touch.position < pedalZone(pad); }
 
 bool DrumMachine::setPadPatch(int pad, SynthPatch patch, std::string& error) {
@@ -549,7 +554,8 @@ void DrumMachine::handleControl(const hal::ControlEvent& e) {
 
 // Touch pads 1-8 play pads 1-8:
 //   strike     plays the pad at once
-//   side       left dampens the sound, right lets it ring out
+//   side       left dampens the sound, right lets it ring out. A tambourine (shakes()) is shaken
+//              by it instead, struck or not.
 //   strip      where the pad is struck, and other fingers resting there dampen it. With note
 //              repeat on it sets the speed instead (NoteRepeat.h), and with F3 held the pitch.
 //              An instrument with a pedal (a hi-hat) has it on the lowest part of the strip
@@ -585,6 +591,10 @@ void DrumMachine::handleTouchPad(const hal::ControlEvent& e) {
         break;
     case ControlType::PadSide:
         pad.side = e.value;
+        if (mode_ != FunctionMode::Edit && shakes(route(e.id))) { // the hand holding the tambourine
+            sendSide(route(e.id), e.value);
+            break;
+        }
         // Not while the spring returns it to the centre.
         if (pad.held && sounding_[e.id] && lastStriker_[static_cast<std::size_t>(routed_[e.id])] == e.id)
             sendSide(routed_[e.id], e.value);

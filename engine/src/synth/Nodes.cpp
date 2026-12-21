@@ -642,6 +642,7 @@ std::unique_ptr<Node> makeNode(const PatchNode& n) {
     case NodeType::Tube: return std::make_unique<TubeNode>(n);
     case NodeType::Noise: return std::make_unique<NoiseNode>(n);
     case NodeType::Rattle: return std::make_unique<RattleNode>(n);
+    case NodeType::Jingles: return std::make_unique<Jingles>(n);
     case NodeType::Filter: return std::make_unique<FilterNode>(n);
     case NodeType::Drive: return std::make_unique<DriveNode>(n);
     case NodeType::Output: return std::make_unique<OutputNode>(n);

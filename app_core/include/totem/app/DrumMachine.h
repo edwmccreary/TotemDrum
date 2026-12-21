@@ -89,6 +89,9 @@ public:
     // The share of the strip, from the bottom, that is a pedal (an instrument with a Pedal node), 0 = none.
     // A finger there works the pedal; the rest of the strip plays the instrument as if it were all of it.
     float pedalZone(int pad) const;
+    // An instrument that side motion shakes (a tambourine: one with Jingles). Its touch pad sends
+    // all of its side motion, struck or not, and also while the spring brings it back.
+    bool shakes(int pad) const;
     bool setPadPatch(int pad, SynthPatch patch, std::string& error); // false if a link isn't allowed
     void clearPadPatch(int pad);
 

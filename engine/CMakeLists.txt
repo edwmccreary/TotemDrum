@@ -8,6 +8,7 @@ add_library(totem_engine STATIC
     src/Sequencer.cpp
     src/Song.cpp
     src/Voice.cpp
+    src/synth/Jingles.cpp
     src/synth/ModalBody.cpp
     src/synth/ModeTable.cpp
     src/synth/Nodes.cpp

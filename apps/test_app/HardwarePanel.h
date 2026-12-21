@@ -98,6 +98,7 @@ private:
     std::uint16_t button_ = 0;    // when grab_ == Button
     float pressX_ = 0.0f;         // mm
     float side_ = 0.0f;
+    bool shaking_ = false; // Shift held when the pad was grabbed: moved side to side, not struck
 
     mutable app::InstrumentVisual visual_; // the main screen's picture; keeps its animation between frames
 };

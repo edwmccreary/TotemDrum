@@ -60,6 +60,7 @@ public:
     void render(const RenderParams& params, float* outL, float* outR, int numFrames) noexcept;
 
     bool active() const noexcept { return active_; }
+    bool shaken() const noexcept { return shaken_; } // side motion shakes it (it has Jingles)
 
     // For drawing: while watched, render() keeps how loud each node gets, and fillView() describes
     // the nodes and bodies.
@@ -74,6 +75,7 @@ private:
 
     std::vector<std::unique_ptr<synth::Node>> nodes_; // in the order they are calculated
     bool hasForceInput_ = false;
+    bool shaken_ = false;
     double sampleRate_ = 48000.0;
     bool active_ = false;
     bool watched_ = false;
