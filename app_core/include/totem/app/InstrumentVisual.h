@@ -124,6 +124,7 @@ private:
     void drawTambourineSide(Canvas& canvas, const InstrumentView& view, const TouchPadState* touch, double seconds,
                             float top, float bottom);
     void drawHand(Canvas& canvas, const InstrumentView& view, const NodeView& hand, const Layout& layout);
+    void drawScrape(Canvas& canvas, const InstrumentView& view, const Layout& layout, double seconds);
     void drawStrikes(Canvas& canvas, const InstrumentView& view, const Layout& layout, double seconds);
     void drawPressure(Canvas& canvas, const InstrumentView& view, const Layout& layout);
     void drawNoise(Canvas& canvas, const InstrumentView& view, float dt);
@@ -161,6 +162,12 @@ private:
     std::array<float, kMaxJingles> flash_{};
     float jinglePeak_ = 0.0f;
     std::vector<std::pair<double, float>> frameTrail_;
+    struct ScrapeMark {
+        double at;  // seconds
+        Vec2 point;
+        float drag; // 0..1
+    };
+    std::vector<ScrapeMark> scrapeTrail_; // where the scraper has been lately
     std::vector<Vec2> points_;
     std::vector<Colour> colours_;
 

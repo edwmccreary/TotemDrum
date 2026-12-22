@@ -30,7 +30,8 @@ int nodeOrder(NodeType type) {
     case NodeType::Striker: return 4;
     case NodeType::MutingHand:
     case NodeType::ForceInput:
-    case NodeType::Stop: return 5;
+    case NodeType::Stop:
+    case NodeType::Scraper: return 5;
     default: return 6;
     }
 }

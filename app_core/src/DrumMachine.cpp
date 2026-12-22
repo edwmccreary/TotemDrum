@@ -19,6 +19,7 @@ constexpr auto kStrikeWindow = std::chrono::milliseconds(30); // a finger and it
 constexpr auto kPatchInterval = std::chrono::milliseconds(10);
 constexpr float kPositionStep = 0.003f; // ignore smaller finger movements
 constexpr float kLightestHand = 0.35f;  // how much the lightest resting finger dampens
+constexpr float kScrapeStep = 0.01f;    // smaller changes of a scrape aren't sent
 constexpr int kPitchRange = 12;         // semitones up and down on the strip
 constexpr float kEditMargin = 0.08f;    // edit mode: the ends of the strip are the lowest and highest value
 constexpr hal::Rgb kLedOff{0, 0, 0};
@@ -110,6 +111,9 @@ void DrumMachine::update() {
     engine_.readInstrumentView(instrumentView_);
 
     updateRestingFingers();
+    // A finger that stops moving reports nothing: its scrape dies away here.
+    for (int pad = 0; pad < kNumPads; ++pad)
+        updateScrape(pad, SteadyClock::now());
 
     if (pauseHold_.poll(SteadyClock::now()))
         stopAllSounds();
@@ -791,11 +795,15 @@ void DrumMachine::releaseAllPads() {
             pad.pedal = 0.0f;
             send(cmd::padControl(target, kPedalControl, 0.0f));
         }
+        if (pad.scrape > 0.0f) {
+            pad.scrape = 0.0f;
+            send(cmd::padControl(target, kScrapeControl, 0.0f));
+        }
         if (pad.repeatTicks != 0) {
             pad.repeatTicks = 0;
             send(cmd::padValue(CommandType::PadRepeat, target, 0.0f));
         }
-        pad.strikePosition = pad.strikeSize = pad.handPosition = 0.0f; // send them again
+        pad.strikePosition = pad.strikeSize = pad.handPosition = pad.scrapePosition = 0.0f; // send them again
     }
 }
 
@@ -862,8 +870,11 @@ void DrumMachine::handleTouch(const hal::ControlEvent& e) {
     touch.down = e.type != hal::ControlType::TouchUp;
     touch.position = e.value;
     touch.size = e.size;
+    if (e.type == hal::ControlType::TouchMove)
+        touch.scrape.move(e.value, SteadyClock::now());
     if (e.type == hal::ControlType::TouchDown) {
         const auto now = SteadyClock::now();
+        touch.scrape.land(e.value, now);
         touch.order = ++touchCount_;
         touch.resting = false;
         touch.forPitch = settingPitch();
@@ -942,6 +953,35 @@ void DrumMachine::updateFingers(int id) {
     if (amount != pad.handAmount && (amount == 0.0f || std::abs(amount - pad.handAmount) >= kPositionStep)) {
         pad.handAmount = amount;
         send(cmd::padControl(target, kHandAmountControl, amount));
+    }
+    updateScrape(id, SteadyClock::now());
+}
+
+// Any finger on the strip, striking or resting, that is dragged fast enough scrapes the pad; the
+// fastest one counts. Not on the pedal, and not while note repeat is on: then a finger moving on
+// the strip sets the repeat speed.
+void DrumMachine::updateScrape(int id, SteadyClock::time_point now) {
+    TouchPadState& pad = touchPads_[static_cast<std::size_t>(id)];
+    const int target = route(id);
+    const float zone = pedalZone(target);
+    float amount = 0.0f;
+    float position = 0.0f;
+    if (mode_ != FunctionMode::Edit && !noteRepeat_)
+        for (const auto& t : pad.touches) {
+            if (!t.down || t.forPitch || t.position < zone)
+                continue;
+            if (const float a = ScrapeTracker::amount(t.scrape.speed(now), pad.pressure); a > amount) {
+                amount = a;
+                position = (t.position - zone) / (1.0f - zone); // above a pedal, the rest is the whole strip
+            }
+        }
+    if (amount > 0.0f && std::abs(position - pad.scrapePosition) >= kPositionStep) {
+        pad.scrapePosition = std::max(0.001f, position);
+        send(cmd::padControl(target, kScrapePositionControl, pad.scrapePosition));
+    }
+    if (amount != pad.scrape && (amount == 0.0f || pad.scrape == 0.0f || std::abs(amount - pad.scrape) >= kScrapeStep)) {
+        pad.scrape = amount;
+        send(cmd::padControl(target, kScrapeControl, amount));
     }
 }
 

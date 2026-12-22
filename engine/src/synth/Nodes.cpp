@@ -26,6 +26,9 @@ constexpr float kPressSpeed = 0.01f;   // m/s: lets go this gently
 constexpr float kSteadySeconds = 0.001f; // force that changes slower than this doesn't clash
 constexpr float kDampingSteps = 20.0f; // the damping changes in steps, as recalculating costs time
 
+// --- Scraper constants ---
+constexpr double kDcHz = 30.0; // the knocks' steady push is taken out below this
+
 // Half of (contact time * speed / deepest compression) for that exponent: an integral with this
 // closed form.
 float contactIntegral() {
@@ -91,7 +94,7 @@ struct AttackDecay {
 
 // --- Player and control nodes ---
 
-class PlayerNode final : public Node { // Strike, Finger, Resting Hand, Pressure, Side, Random
+class PlayerNode final : public Node { // Strike, Finger, Resting Hand, Pressure, Side, Pedal, Scrape, Random
 public:
     using Node::Node;
     void adopt(const Node& old) noexcept override {
@@ -112,6 +115,7 @@ protected:
         case NodeType::Pressure: control[0] = p.pressure; break;
         case NodeType::Side: control[0] = p.side; break;
         case NodeType::Pedal: control[0] = p.pedal; break;
+        case NodeType::Scrape: control = {p.scrape, p.scrapePosition}; break;
         case NodeType::Random:
             if (c.struck)
                 control[0] = randomValue(random_);
@@ -584,6 +588,92 @@ float Stop::push(int frame, float free, float compliance) noexcept {
     return -force; // pushes the body back the way it came
 }
 
+// --- Scraper ------------------------------------------------------------------------------------
+
+void Scraper::silence() noexcept {
+    touching_ = false;
+    drag_ = phase_ = 0.0f;
+    low1_ = low2_ = dcIn_ = dcOut_ = 0.0f;
+    force_.fill(0.0f);
+}
+
+void Scraper::adopt(const Node& node) noexcept {
+    const auto& o = static_cast<const Scraper&>(node);
+    touching_ = o.touching_;
+    drag_ = o.drag_;
+    phase_ = o.phase_;
+    spacing_ = o.spacing_;
+    low1_ = o.low1_;
+    low2_ = o.low2_;
+    dcIn_ = o.dcIn_;
+    dcOut_ = o.dcOut_;
+    random_ = o.random_;
+}
+
+void Scraper::settingsChanged(const Context& c) noexcept {
+    dt_ = static_cast<float>(1.0 / c.sampleRate);
+    position_ = setting(param::scraper::Position);
+    width_ = setting(param::scraper::Width);
+    follow_ = static_cast<float>(1.0 - std::exp(-1.0 / (kDragSeconds * c.sampleRate)));
+    // Hardness: the knocks are low-passed at 400 Hz (soft) .. 18 kHz (hard).
+    const double nyquist = 0.5 * c.sampleRate;
+    const double cutoff = std::min(400.0 * std::pow(45.0, setting(param::scraper::Hardness)), 0.9 * nyquist);
+    sharp_ = static_cast<float>(1.0 - std::exp(-2.0 * kPi * cutoff / c.sampleRate));
+    makeUp_ = static_cast<float>(std::pow(nyquist / cutoff, 0.25));
+    dcKeep_ = static_cast<float>(1.0 - 2.0 * kPi * kDcHz / c.sampleRate);
+}
+
+float Scraper::random() noexcept { return randomValue(random_); }
+
+// Grit at random: the spacings vary as the waits between random events do (exponentially, mean 1).
+// Ridges: all the same.
+float Scraper::nextSpacing() noexcept {
+    const float ridges = setting(param::scraper::Ridges);
+    const float u = std::max(1e-4f, 0.5f + 0.5f * random());
+    return std::clamp(ridges + (1.0f - ridges) * -std::log(u), 0.05f, 8.0f);
+}
+
+void Scraper::process(const Context& c) noexcept {
+    const float level = setting(param::scraper::Level);
+    const float target = level > 0.0f ? setting(param::scraper::Drag) : 0.0f;
+    const float grain = setting(param::scraper::Grain);
+    const float ridges = setting(param::scraper::Ridges);
+    // The force's mean square is grains per sample times the knocks' mean square. A knock is as
+    // strong as keeps that at kForce * Level^2 * Drag (rms): slower, the knocks are fewer and a
+    // little weaker each.
+    const float loud = kForce * level * level * std::sqrt(3.0f) * makeUp_;
+    bool moving = false;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(c.frames); ++i) {
+        drag_ += follow_ * (target - drag_);
+        float knock = 0.0f;
+        if (drag_ > kStill) {
+            moving = true;
+            const float perSample = std::min(1.0f, grain * drag_ * dt_);
+            phase_ += perSample / spacing_;
+            for (int n = 0; phase_ >= 1.0f && n < 4; ++n) {
+                phase_ -= 1.0f;
+                spacing_ = nextSpacing();
+                // Grit knocks this way and that; a ridge always the same way, a little unevenly.
+                knock += (1.0f - ridges) * random() + ridges * (0.8f + 0.2f * random());
+            }
+            phase_ = std::min(phase_, 1.0f);
+            knock *= loud * drag_ / std::sqrt(perSample);
+        }
+        low1_ += sharp_ * (knock - low1_);
+        low2_ += sharp_ * (low1_ - low2_);
+        const float out = low2_ - dcIn_ + dcKeep_ * dcOut_;
+        dcIn_ = low2_;
+        dcOut_ = out;
+        force_[i] = out;
+        moving = moving || std::abs(out) > 1e-7f;
+    }
+    if (!moving) {
+        low1_ = low2_ = dcIn_ = dcOut_ = 0.0f; // nothing left of the last knock
+        drag_ = 0.0f;
+    }
+    touching_ = moving;
+}
+
 // --- Output -------------------------------------------------------------------------------------
 
 void OutputNode::adopt(const Node& node) noexcept {
@@ -629,6 +719,7 @@ std::unique_ptr<Node> makeNode(const PatchNode& n) {
     case NodeType::Pressure:
     case NodeType::Side:
     case NodeType::Pedal:
+    case NodeType::Scrape:
     case NodeType::Random: return std::make_unique<PlayerNode>(n);
     case NodeType::Lfo: return std::make_unique<LfoNode>(n);
     case NodeType::Envelope: return std::make_unique<EnvelopeNode>(n);
@@ -636,6 +727,7 @@ std::unique_ptr<Node> makeNode(const PatchNode& n) {
     case NodeType::MutingHand: return std::make_unique<MutingHand>(n);
     case NodeType::ForceInput: return std::make_unique<ForceInput>(n);
     case NodeType::Stop: return std::make_unique<Stop>(n);
+    case NodeType::Scraper: return std::make_unique<Scraper>(n);
     case NodeType::Head: return std::make_unique<ModalBody>(n, headModes());
     case NodeType::Bar: return std::make_unique<ModalBody>(n, barModes());
     case NodeType::Cymbal: return std::make_unique<ModalBody>(n, cymbalModes());

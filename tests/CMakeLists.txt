@@ -9,6 +9,7 @@ add_executable(totem_tests
     test_recording.cpp
     test_room.cpp
     test_sample_bank.cpp
+    test_scrape.cpp
     test_sequencer.cpp
     test_spsc_queue.cpp
     test_synth.cpp

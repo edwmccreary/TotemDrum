@@ -410,7 +410,9 @@ void Engine::liveControl(int pad, int control, float value) noexcept {
     if (known == std::end(kPadControls))
         return;
     // 0 means "not set" to the sequencer, so the lowest value is just above it.
-    const float lowest = control == kHandAmountControl || control == kLevelControl || control == kPedalControl ? 0.0f
+    const float lowest = control == kHandAmountControl || control == kLevelControl || control == kPedalControl ||
+                                 control == kScrapeControl
+                             ? 0.0f
                          : control == kReleaseTimeControl                       ? 0.01f
                                                                                 : 0.001f;
     value = std::clamp(value, lowest, 1.0f);
@@ -477,11 +479,12 @@ void Engine::closeRecordedNotes() noexcept {
     recordedHeld_ = 0;
 }
 
-// A hand (or pedal) still down when recording ends is lifted there, or it would stay down for ever.
+// A hand (or pedal, or scrape) still down when recording ends is lifted there, or it would stay
+// down for ever.
 void Engine::closeRecordedHands() noexcept {
     if (!sequencerPlaying())
         return;
-    for (const int control : {kHandAmountControl, kPedalControl}) {
+    for (const int control : {kHandAmountControl, kPedalControl, kScrapeControl}) {
         const auto i = static_cast<std::size_t>(
             std::find(std::begin(kPadControls), std::end(kPadControls), control) - std::begin(kPadControls));
         for (int pad = 0; pad < kNumPads; ++pad)

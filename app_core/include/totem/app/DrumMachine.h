@@ -2,6 +2,7 @@
 
 #include "totem/app/HoldDetector.h"
 #include "totem/app/PadParameters.h"
+#include "totem/app/ScrapeTracker.h"
 #include "totem/app/Screen.h"
 #include "totem/app/TakeRecorder.h"
 #include "totem/app/UndoHistory.h"
@@ -43,6 +44,7 @@ struct TouchPadState {
         bool resting = false;    // lies on the strip without having struck the pad
         bool forPitch = false;   // landed while F3 was held: it sets the pitch and nothing else
         std::chrono::steady_clock::time_point landedAt{}; // until it is known which of the two it is
+        ScrapeTracker scrape; // how fast it moves along the strip
     };
     bool held = false;
     float velocity = 0.0f; // of the latest strike
@@ -57,6 +59,8 @@ struct TouchPadState {
     float handPosition = 0.0f;   // the resting fingers...
     float handAmount = 0.0f;     // ...and how firmly they lie there, 0 = none
     float pedal = 0.0f;          // a finger on the pedal part of the strip: 0 = none .. 1 = at the bottom
+    float scrape = 0.0f;         // a finger dragged along the strip: how much it scrapes, 0 = none
+    float scrapePosition = 0.0f; // where, 0 = not sent yet
     std::chrono::steady_clock::time_point struckAt{};
 };
 
@@ -264,6 +268,9 @@ private:
     void updateListening();
 
     using SteadyClock = std::chrono::steady_clock;
+
+    // The fastest finger on a pad's strip scrapes it.
+    void updateScrape(int pad, SteadyClock::time_point now);
 
     hal::ControlSurface& surface_;
     Engine engine_;

@@ -132,7 +132,7 @@ void SynthProgram::fillView(InstrumentView& view) noexcept {
         n.hears = node->hears;
         n.touching = false;
         if (node->type == NodeType::Striker || node->type == NodeType::MutingHand || node->type == NodeType::ForceInput ||
-            node->type == NodeType::Stop) {
+            node->type == NodeType::Stop || node->type == NodeType::Scraper) {
             const auto& toucher = static_cast<const synth::Toucher&>(*node);
             n.touches = toucher.body != nullptr ? toucher.body->id : 0;
             n.touching = toucher.touching();

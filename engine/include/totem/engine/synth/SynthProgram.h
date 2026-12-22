@@ -23,6 +23,8 @@ struct PadControls {
     float side = 0.0f; // -1 left .. 1 right
     float pedal = 0.0f; // finger on the pedal part of the strip: 0 = none or at its top .. 1 = at the bottom
     float level = 0.0f; // pad control mode: replaces one setting (see LevelTarget), 0 = none
+    float scrape = 0.0f;         // a pressed finger dragged along the strip: 0 = none .. 1 = fast and firm
+    float scrapePosition = 0.5f; // where it is
 };
 
 // A SynthPatch made ready to play. Created and destroyed on the control thread; everything else

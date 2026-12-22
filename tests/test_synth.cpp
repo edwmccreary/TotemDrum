@@ -697,12 +697,16 @@ TEST_CASE("Any settings stay stable") {
             Signal out;
             for (int block = 0; block < 60; ++block) {
                 player.params.controls = {unit(random), unit(random), unit(random), unit(random), unit(random),
-                                          2.0f * unit(random) - 1.0f, unit(random) < 0.5f ? 0.0f : unit(random)};
+                                          2.0f * unit(random) - 1.0f, unit(random) < 0.5f ? 0.0f : unit(random), 0.0f,
+                                          unit(random) < 0.5f ? 0.0f : unit(random), unit(random)};
                 player.program->wake();
                 if (block < 20 && block % 3 == 0)
                     player.program->strike(1.0f);
                 player.render(out, 1 + static_cast<int>(unit(random) * 400.0f));
             }
+            // A slow hi-hat pedal may still be closing (20 mm at 0.05 m/s takes 0.4 s): the clap when
+            // it arrives is a sound of its own, not one growing.
+            player.render(out, static_cast<int>(0.5 * rate));
             // Loudness in 50 ms windows. It can still rise a little after the strikes, without the
             // sound growing: modes that are nearly in tune with each other (Overtones just under 1)
             // beat slowly, and come into step later on.

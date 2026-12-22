@@ -378,3 +378,36 @@ TEST_CASE("Main screen: a tambourine shows its jingles, and from the side the fr
         CHECK(hardest > 0.1f);
     }
 }
+
+TEST_CASE("Main screen: a finger scraping the head leaves a streak behind it, which fades") {
+    auto program = compiled(makeSnare());
+    program->watch(true);
+    SynthProgram::RenderParams params;
+    std::vector<float> l(800), r(800);
+    app::InstrumentVisual visual;
+    InstrumentView view;
+    view.pad = 0;
+    view.synth = true;
+    double t = 1.0;
+    auto frame = [&] {
+        program->wake();
+        program->render(params, l.data(), r.data(), 800); // 1/60 s
+        program->fillView(view);
+        RecordingCanvas canvas;
+        visual.draw(canvas, view, nullptr, t);
+        t += 1.0 / 60.0;
+        return canvas.shapes;
+    };
+    const int still = frame();
+    params.controls.scrape = 0.8f;
+    int scraping = 0;
+    for (int i = 0; i < 12; ++i) { // dragged up the strip
+        params.controls.scrapePosition = 0.3f + 0.04f * static_cast<float>(i);
+        scraping = frame();
+    }
+    CHECK(scraping >= still + 10); // a line from each mark to the next, and the tip
+    params.controls.scrape = 0.0f;
+    for (int i = 0; i < 40; ++i)
+        frame();
+    CHECK(frame() <= still);
+}

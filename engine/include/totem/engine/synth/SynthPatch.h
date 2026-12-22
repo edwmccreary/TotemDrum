@@ -16,7 +16,7 @@ namespace totem {
 //   Trigger  a strike sets something off        (Strike -> Striker, Noise, Envelope)
 //   Control  a changing value moves a setting   (Finger position -> any setting of any node)
 //   Trigger  also Strike -> Jingles: the hit jolts the tambourine's frame
-//   Contact  something touches something        (Striker, Muting Hand, Force Input, Stop -> Head, Bar, Cymbal)
+//   Contact  something touches something        (Striker, Muting Hand, Force Input, Stop, Scraper -> Head, Bar, Cymbal)
 //   Sound    audio                              (Head -> Tube -> Output)
 // Links may not form a circle.
 
@@ -34,6 +34,7 @@ enum class NodeType : std::uint8_t {
     Pressure,
     Side, // side to side motion
     Pedal, // a finger on the lowest part of the strip, as a hi-hat pedal (see DrumMachine)
+    Scrape, // a pressed finger dragged along the strip: how fast and firmly, and where
     // Moving values
     Random, // a new value at every strike
     Lfo,
@@ -43,6 +44,7 @@ enum class NodeType : std::uint8_t {
     MutingHand, // a hand that dampens it
     ForceInput, // a measured force, e.g. from an electronic mallet
     Stop,       // something the body rests on or clashes with: the bottom cymbal of a hi-hat
+    Scraper,    // something dragged over the surface: its grit makes a noise
     // Things that vibrate or make noise
     Head, // drum skin
     Bar,  // marimba bar
@@ -139,6 +141,16 @@ namespace hand { enum { Position, Amount, Width }; }
 namespace force { enum { Strength, Position, Width }; }
 namespace stop { enum { Open, Gap, Hardness, Damping, Speed, Position, Width }; }
 namespace pedal { enum { Zone }; }
+// Scraper: something dragged over the surface, a finger, a stick or a brush. The surface's grit
+// knocks it, grain after grain, and each knock pushes the body where it touches.
+//   Drag      how fast and firmly it is dragged, 0 = not at all (link the Scrape node's Amount here)
+//   Position  where it touches (link the Scrape node's Position here)
+//   Level     how loud the scraping is: 0 = silent
+//   Grain     grains per second at the fastest drag: low is coarse (separate ticks), high is fine (a hiss)
+//   Hardness  how sharp each knock is: soft and dull .. hard and bright
+//   Width     of the touching part: a wide one can't excite waves narrower than itself
+//   Ridges    0 = grit at random, 1 = evenly spaced ridges (a pitched zip, as on a lathed cymbal)
+namespace scraper { enum { Drag, Position, Level, Grain, Hardness, Width, Ridges }; }
 namespace body { enum { Pitch, Decay, HighDamping, Weight, Centre, Overtones, Tension, Glide }; } // Head, Bar, Cymbal
 // A Cymbal's own settings after the shared five. Both make a hard hit less bell-like (experiments):
 //   Cascade   energy leaks from the low modes into the high ones as noise, the faster the harder it rings

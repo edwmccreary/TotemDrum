@@ -156,6 +156,9 @@ private:
         float width = -1.0f;
         Modes step{};         // gain change per sample while moving to a new position
         int moveSamples = 0;  // left
+        // The move corrects a strike just made (the late finger position, see the shadow). Any
+        // other move only changes where the pushes from now on land.
+        bool correcting = false;
         Modes shadowRe{};
         Modes shadowIm{};
         int followSamples = 0; // left
@@ -323,6 +326,48 @@ private:
     bool fresh_ = true; // no push since it last came into reach
     float dt_ = 1.0f / 48000.0f;
     std::array<float, kBlock> clash_{}; // N, while the body runs: becomes sound[0] in the next block
+};
+
+// Something dragged over the body's surface: a finger, a stick, a brush. The surface is rough, so
+// it is knocked by one grain after another, more of them the faster it goes, and each knock pushes
+// the body where it touches. Slow, the knocks are separate ticks; fast, they blend into a hiss. As
+// it moves, it pushes other modes: those that move where it is.
+// Ridges spaces the grains evenly, as the grooves on a cymbal: then the knocks make a pitch that
+// rises with the speed.
+// The knocks don't depend on how the surface moves, so they are worked out before the body runs.
+class Scraper final : public Toucher {
+public:
+    static constexpr float kForce = 1.0f;      // N (rms) at Level 1, dragged as fast as it goes
+    static constexpr float kStill = 1e-4f;     // Drag below this: not moving
+    static constexpr double kDragSeconds = 0.008; // a change of Drag is followed this smoothly
+
+    using Toucher::Toucher;
+    void silence() noexcept override;
+    void adopt(const Node& old) noexcept override;
+    bool sounding() const noexcept override { return drag_ > kStill || setting(param::scraper::Drag) > kStill; }
+    bool touching() const noexcept override { return touching_; }
+    float push(int frame, float, float) noexcept override { return force_[static_cast<std::size_t>(frame)]; }
+
+protected:
+    void settingsChanged(const Context& c) noexcept override;
+    void process(const Context& c) noexcept override;
+
+private:
+    float nextSpacing() noexcept; // until the next grain, in average spacings
+    float random() noexcept;      // -1..1
+
+    std::array<float, kBlock> force_{}; // N, this block's knocks
+    bool touching_ = false;
+    float drag_ = 0.0f;     // Drag, followed smoothly
+    float follow_ = 0.0f;   // share of the way per sample
+    float phase_ = 0.0f;    // of the way to the next grain
+    float spacing_ = 1.0f;  // that way, in average spacings
+    float sharp_ = 1.0f;    // the knocks' low-pass, per sample (from Hardness)
+    float makeUp_ = 1.0f;   // a duller knock is heard quieter: part of that is made up
+    float low1_ = 0.0f, low2_ = 0.0f;  // the low-pass, two poles
+    float dcIn_ = 0.0f, dcOut_ = 0.0f, dcKeep_ = 1.0f; // and a high-pass: the knocks all push one way
+    float dt_ = 1.0f / 48000.0f;
+    std::uint32_t random_ = 0x7F4A7C15u;
 };
 
 // A tambourine's jingles: pairs of thin metal discs threaded on pins, in slots round the frame. The

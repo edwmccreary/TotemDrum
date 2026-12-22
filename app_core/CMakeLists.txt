@@ -8,6 +8,7 @@ add_library(totem_app_core STATIC
     src/PadParameters.cpp
     src/Presets.cpp
     src/RoomVisual.cpp
+    src/ScrapeTracker.cpp
     src/TakeRecorder.cpp)
 add_library(totem::app_core ALIAS totem_app_core)
 

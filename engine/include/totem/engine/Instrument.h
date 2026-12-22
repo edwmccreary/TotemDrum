@@ -37,14 +37,19 @@ inline constexpr int kHandPositionControl = 18; // fingers resting on the strip
 inline constexpr int kHandAmountControl = 19;   // 0 = none
 inline constexpr int kLevelControl = 20;        // pad control mode: value 0..1 of the pad's LevelTarget, 0 = none
 inline constexpr int kPedalControl = 21;        // a finger on the pedal part of the strip: 0 = none .. 1 = all the way down
+inline constexpr int kScrapeControl = 22;       // a pressed finger dragged along the strip: 0 = none .. 1 = fast and firm
+inline constexpr int kScrapePositionControl = 23; // where that finger is
 
 inline constexpr int kPadControls[] = {kReleaseTimeControl, kPositionControl, kSizeControl, kHandPositionControl,
-                                       kHandAmountControl, kLevelControl, kPedalControl};
+                                       kHandAmountControl, kLevelControl, kPedalControl, kScrapeControl,
+                                       kScrapePositionControl};
 inline constexpr int kNumPadControls = static_cast<int>(std::size(kPadControls));
 
-// Resting fingers (on the pedal too) stay put between notes; the other controls belong to a note.
+// Resting fingers (on the pedal too) and scraping fingers stay put between notes, as they need no
+// strike; the other controls belong to a note.
 constexpr bool isHandControl(int control) {
-    return control == kHandPositionControl || control == kHandAmountControl || control == kPedalControl;
+    return control == kHandPositionControl || control == kHandAmountControl || control == kPedalControl ||
+           control == kScrapeControl || control == kScrapePositionControl;
 }
 
 // Who played a note. Live notes and sequenced notes are released independently, so lifting a

@@ -1,16 +1,16 @@
 # Percussion synthesizer
 
 A pad plays either a sample or an *instrument*: a small diagram of nodes that calculates how a struck object
-vibrates. Nothing in it is recorded. Finger position, velocity, pressure, side motion and resting fingers act on the
-calculation itself, so they change the sound the way they would on a real drum.
+vibrates. Nothing in it is recorded. Finger position, velocity, pressure, side motion, resting fingers and fingers
+dragged along the strip act on the calculation itself, so they change the sound the way they would on a real drum.
 
 ## Nodes
 
 | Group | Nodes |
 |---|---|
-| What the player does | Strike, Finger, Resting Hand, Pressure, Side Motion, Pedal |
+| What the player does | Strike, Finger, Resting Hand, Pressure, Side Motion, Pedal, Scrape |
 | Moving values | Random, LFO, Envelope |
-| Things that touch | Striker, Muting Hand, Force Input, Stop (the bottom cymbal of a hi-hat) |
+| Things that touch | Striker, Muting Hand, Force Input, Stop (the bottom cymbal of a hi-hat), Scraper |
 | Things that vibrate | Head (drum skin), Bar (marimba), Cymbal, Tube (air in a shell or tube), Noise, Rattle (snare wires), Jingles (a tambourine's) |
 | Sound shaping | Filter, Drive, Output |
 
@@ -69,6 +69,17 @@ calculation itself, so they change the sound the way they would on a real drum.
   disc lying against something rings shorter. A strike throws the frame at `Jolt`. `Choke` is fingers holding the
   jingles: they hardly move and ring short. Side motion wakes a pad that has gone quiet, and `DrumMachine` sends a
   tambourine's side motion whether it was struck or not (and shows that pad on the main screen).
+* **Scrape** is a finger pressed on the strip and dragged along it: `Amount` (0 = not moving .. 1 = as fast and firm as
+  it goes) and `Position` (where that finger is). Like every input it can be linked to any setting.
+* **Scraper** is something dragged over the body: a fingertip, a stick, a brush. The surface is rough, so it is knocked
+  by one grain after another, and each knock pushes the body where it touches. The Scrape node's Amount is linked to its
+  `Drag` and its Position to its `Position`. `Level` sets how loud the scraping is (0: silent, for an instrument that
+  shouldn't scrape); `Grain` how many grains go by a second at the fastest drag (low: separate ticks, high: a smooth
+  hiss); `Hardness` how sharp each knock is; `Width` the touching part (a wide one can't push waves narrower than
+  itself); `Ridges` spaces the grains evenly, as a cymbal's lathed grooves do, so the knocks make a pitch that rises
+  with the speed. As it moves, the modes that move where it is are pushed: at the centre of a skin only the round ones,
+  off-centre others too. It is a model of grit: the stick-slip of a wet thumb or a bow (squeals, a bowed cymbal, a
+  tambourine's thumb roll) is still to come.
 * **Force Input** is for the electronic mallet: `Engine::process()` takes a force signal in newtons per pad.
 * A pad has one instrument that keeps ringing, and new strikes add to it.
 
@@ -80,16 +91,20 @@ corrected to what they would have been. Only the hardness that `Edge` gave the s
 
 | Instrument | Played like this |
 |---|---|
-| Hand drum | Centre deep, edge bright and slappy. Resting fingers mute; pressing raises the pitch a little |
+| Hand drum | Centre deep, edge bright and slappy. Resting fingers mute; pressing raises the pitch a little. A finger dragged over it: a soft rub |
 | Marimba | One note per pad; F3 + strip sets it |
 | Tabla dayan | Na: strike near the end of the strip with a finger resting halfway. Tin: strike the open skin with a finger resting. Tun: strike the middle, nothing resting |
-| Tabla bayan | Low and booming. Press the pad after striking to bend the pitch up (up to 7 semitones); a flat slap with the hand left down is Ke |
+| Tabla bayan | Low and booming. Press the pad after striking to bend the pitch up (up to 7 semitones); a flat slap with the hand left down is Ke. Dragging the heel of the hand across it rubs it and bends the pitch up too (about 3 semitones at the fastest: the link from Scrape Amount to Head Pitch; set it to 0 for no bend) |
 | Rock kick | 22", a pillow inside, a port in the front head: a short, punchy low thump (about 55 Hz) and a beater click. The strip is where the beater lands: bottom = dead centre, top = towards the rim (the pillow lies there, so it changes little). Press the pad to bury the beater: the harder, the shorter |
 | Jazz kick | 18", open, both heads whole: higher (about 80 Hz), tonal, rings on through the front head. Off-centre brings out the head's overtones; pressing buries the beater and chokes it |
-| Snare | Stick on the top skin, wires buzzing underneath. Brighter towards the rim |
+| Snare | Stick on the top skin, wires buzzing underneath. Brighter towards the rim. Drag a finger over it for a brush sweep: a fine hiss, and the wires answer it |
 | Tambourine, Tambourine Double | 10", a skin, one or two rows of brass jingles. Move the pad side to side to shake it: gently does nothing, the faster, the more the jingles crash. Strike it to hit it: low on the strip in the middle (the skin's thump, few jingles), high by the rim (bright, more jingle). Press the pad to choke the jingles |
 | Headless Tambourine, Headless Double | A plastic ring with a handle and steel jingles (brighter, ringing longer). The same playing; a hit knocks the frame |
-| Hi-hat | Lowest third of the strip: the pedal. No finger: open, ringing. Finger at the top of the third: half open, sizzling. Lower: closed, a short "tsk", tighter the lower. Land quickly on it: the "chick". Above it: the stick, from the bell to the edge |
+| Hi-hat | Lowest third of the strip: the pedal. No finger: open, ringing. Finger at the top of the third: half open, sizzling. Lower: closed, a short "tsk", tighter the lower. Land quickly on it: the "chick". Above it: the stick, from the bell to the edge. Dragged above the pedal: the stick's tip over the grooves, a metallic zip that rises with the speed |
+
+Every instrument scrapes when a finger is dragged over it; the others quietly: the dayan (smooth patch, rougher
+skin), the tambourines (a thumb on the skin; a fingernail on the headless ones' plastic ring), the marimba (smooth
+rosewood) and the kicks (a felt beater, hardly anything). Each one's Scraper `Level` sets how much.
 
 These are calculated, not copied from recordings: change them by ear.
 
@@ -99,7 +114,14 @@ These are calculated, not copied from recordings: change them by ear.
   before, are the resting hand (`DrumMachine::strikeLanded`).
 * Finger position and size and the resting hand are recorded with the notes, as control channels 16-19. A note played
   in pad control mode also records its pitch, or its value of the chosen setting as control 20 (`kLevelControl`). The
-  pedal is control 21 (`kPedalControl`); like the resting hand it stays put between notes.
+  pedal is control 21 (`kPedalControl`); like the resting hand it stays put between notes. So does a scrape, controls
+  22 and 23 (`kScrapeControl`, `kScrapePositionControl`), as it needs no strike.
+* **Scraping.** Any finger on the strip, striking or resting, that is dragged fast enough scrapes the pad; the fastest
+  one counts (`DrumMachine::updateScrape`). `ScrapeTracker` measures each finger's speed from the positions the strip
+  reports: a finger lying still wanders a little, so movements under 0.4 % of the strip don't count; slower than 0.3
+  strip lengths a second doesn't scrape, 4 is the fastest. A finger pressing lightly scrapes half as much as one
+  pressing hard. The strip reports a finger only when it moves, so the scrape is let go of 40-80 ms after the last
+  movement. Not on the pedal, in edit mode, or while note repeat is on (then a moving finger sets the repeat speed).
 * On the hardware the strip may report a finger a few milliseconds after its strike. A strike that comes first plays
   the hi-hat before it is known that the finger landed on the pedal; the test app sends the finger first.
 * The notes belong to the pad, so changing its sound keeps them.
@@ -115,6 +137,7 @@ These are calculated, not copied from recordings: change them by ear.
 | `engine/src/synth/ModalBody.cpp` | Head, Bar and Cymbal |
 | `engine/src/synth/Jingles.cpp` | Jingles |
 | `engine/src/synth/Nodes.cpp` | All other nodes |
+| `app_core/ScrapeTracker.h` | How fast a finger moves along the strip, and how much that scrapes |
 | `engine/src/synth/Presets.cpp` | Hand drum, marimba, tabla dayan and bayan, rock and jazz kicks, snare, hi-hat, tambourines |
 | `engine/Room.h`, `engine/src/Room.cpp` | The room the pads are heard in: where things stand, the echo paths, the sound |
 
@@ -151,7 +174,9 @@ be heard while the instrument rings.
 (i5-1135G7, release build) 8 pads take 3.5-4.1% of one core with the hand drum, tabla or snare, 0.9% with the
 marimba, and 6.7% with closed hi-hats (the most work: the cymbals touch all the time). The kicks were measured on
 the desktop PC: about 9-10% (rock) and 8% (jazz) for 8 pads; tambourines shaken all the time on the desktop: 7-9%
-with one row of jingles, 11-14% with two.
+with one row of jingles, 11-14% with two. All 8 pads scraped all the time, as fast as it goes, add about 3-5% (desktop
+PC): the hand drum, tabla and snare 7-8%, the kicks 11-12%, the hi-hat 12%, the tambourines 7-17%, the marimba 2%.
+Each instrument also gets a `NAME - scraped.wav` demo: dragged slowly, then faster; swept as a brush; dragged over a hit.
 
 ## Stages
 
@@ -160,3 +185,6 @@ with one row of jingles, 11-14% with two.
 3. Tambourine: **done** (headed and headless, one or two rows of jingles).
 4. Hi-hat and kicks (rock and jazz): **done.** Crash: next.
 5. The node editor on the touch display.
+
+Scraping (a finger dragged along a pressed pad): grit **done** on every instrument. Stick-slip (squeals, bowing, a
+tambourine's thumb roll) after listening to it.

@@ -511,6 +511,7 @@ void InstrumentVisual::drawSynth(Canvas& screen, const InstrumentView& view, con
             if ((n.type == NodeType::MutingHand || n.type == NodeType::ForceInput) && n.touches == body->id)
                 drawHand(canvas, view, n, layout);
         }
+        drawScrape(canvas, view, layout, seconds);
     } else {
         layout.centre = {285.0f, 240.0f};
         layout.stripScale = 160.0f;
@@ -1176,6 +1177,7 @@ void InstrumentVisual::drawTambourine(Canvas& canvas, Canvas& sideCanvas, const 
     if (j.choke > 0.02f) // pressing: the fingers close on the jingles
         canvas.circle(grip, 34.0f * scale + 10.0f * j.choke, withAlpha(kChokeColour, 0.8f * j.choke), 2.0f);
 
+    drawScrape(canvas, view, layout, seconds);
     drawStrikes(canvas, view, layout, seconds);
     drawTambourineSide(sideCanvas, view, touch, seconds, kSideTop, kSideBottom);
 }
@@ -1319,6 +1321,29 @@ void InstrumentVisual::drawHand(Canvas& canvas, const InstrumentView& view, cons
         const float k = 1.0f - 0.2f * static_cast<float>(layer);
         fan(canvas, at, superellipse(at, layout.axis, along * k, across * k, 2.0f), withAlpha(colour, amount * 0.2f));
     }
+}
+
+// A scraper leaves a short streak behind it, brighter the faster and firmer it is dragged.
+void InstrumentVisual::drawScrape(Canvas& canvas, const InstrumentView& view, const Layout& layout, double seconds) {
+    constexpr double kTrailSeconds = 0.4;
+    const NodeView* scraper = firstOfType(view, NodeType::Scraper);
+    if (scraper == nullptr) {
+        scrapeTrail_.clear();
+        return;
+    }
+    const float drag = scraper->params[param::scraper::Drag];
+    if (scraper->touching && drag > 0.01f && settingValue(*scraper, param::scraper::Level) > 0.0f)
+        scrapeTrail_.push_back({seconds, stripPoint(view, layout, settingValue(*scraper, param::scraper::Position)), drag});
+    std::erase_if(scrapeTrail_, [&](const ScrapeMark& m) { return seconds - m.at > kTrailSeconds || m.at > seconds; });
+    const float width = std::max(4.0f, settingValue(*scraper, param::scraper::Width) * layout.stripScale);
+    auto colour = [&](const ScrapeMark& m) {
+        const auto fade = static_cast<float>(1.0 - (seconds - m.at) / kTrailSeconds);
+        return hsv(0.08f, 0.75f, 1.0f, fade * (0.3f + 0.7f * m.drag));
+    };
+    for (std::size_t i = 1; i < scrapeTrail_.size(); ++i)
+        canvas.line(scrapeTrail_[i - 1].point, scrapeTrail_[i].point, colour(scrapeTrail_[i]), width);
+    if (!scrapeTrail_.empty() && seconds - scrapeTrail_.back().at < 0.05)
+        canvas.disc(scrapeTrail_.back().point, 0.6f * width + 2.0f, colour(scrapeTrail_.back()));
 }
 
 void InstrumentVisual::drawPressure(Canvas& canvas, const InstrumentView& view, const Layout& layout) {

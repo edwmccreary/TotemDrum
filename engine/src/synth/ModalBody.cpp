@@ -159,6 +159,7 @@ void ModalBody::updateContact(Contact& c, const Context& ctx) noexcept {
         Modes target;
         gainsAt(t.position(), t.width(), target);
         c.moveSamples = std::max(1, static_cast<int>(kMoveSeconds * ctx.sampleRate));
+        c.correcting = c.followSamples > 0;
         for (int k = 0; k < modes_; ++k)
             c.step[at(k)] = (target[at(k)] - c.gain[at(k)]) / static_cast<float>(c.moveSamples);
     }
@@ -472,12 +473,14 @@ void ModalBody::runTouched(const Context& ctx, bool soundIn) noexcept {
         if (soundIn) // air pressure, pushing the modes that move air
             add(re_, air_, in_[at(i)] * 2.0f * kPi * setting(param::body::Pitch) / static_cast<float>(ctx.sampleRate));
         for (Contact& c : contacts_) {
-            const bool following = c.followSamples > 0 || c.moveSamples > 0;
+            const bool following = c.followSamples > 0 || (c.moveSamples > 0 && c.correcting);
             if (following)
                 turn(c.shadowRe, c.shadowIm);
             if (c.moveSamples > 0) {
-                addProduct(re_, c.step, c.shadowRe);
-                addProduct(im_, c.step, c.shadowIm);
+                if (c.correcting) {
+                    addProduct(re_, c.step, c.shadowRe);
+                    addProduct(im_, c.step, c.shadowIm);
+                }
                 add(c.gain, c.step, 1.0f);
                 --c.moveSamples;
             }

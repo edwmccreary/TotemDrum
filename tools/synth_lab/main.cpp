@@ -1,8 +1,9 @@
 // Synth lab: plays the ready-made instruments without audio hardware.
 //
 //   totem_synth_lab                 speed test: how much of one processor core 8 pads need
-//   totem_synth_lab FOLDER          also writes WAV files of each instrument to FOLDER, and of the
-//                                   room (a snare walking round the listener, on headphones and speakers)
+//   totem_synth_lab FOLDER          also writes WAV files of each instrument to FOLDER (struck, and
+//                                   scraped), and of the room (a snare walking round the listener, on
+//                                   headphones and speakers)
 //   totem_synth_lab FILE.wav hihat SETTING VALUE ...
 //                                   writes the hi-hat demo with its top cymbal's settings changed,
 //                                   SETTING by number (param::body, param::cymbal), VALUE in its unit
@@ -233,7 +234,50 @@ Stereo tambourineDemo(const SynthPatch& patch) {
     return out;
 }
 
-void speedTest(const SynthPatch& patch) {
+// A finger dragged up the strip slowly, then faster and faster; swept back and forth as a brush;
+// then dragged over the sound of a hit while it rings. A hi-hat: open, then closed.
+Stereo scrapeDemo(const SynthPatch& patch) {
+    auto program = compiled(patch);
+    SynthProgram::RenderParams p;
+    Stereo out;
+    const bool hiHat = patch.findType(NodeType::Pedal) != nullptr;
+    auto scraped = [&](double seconds, auto amountAt, auto positionAt) {
+        const int blocks = static_cast<int>(seconds * kRate / kBufferFrames);
+        for (int b = 0; b < blocks; ++b) {
+            const double t = static_cast<double>(b) / blocks;
+            p.controls.scrape = amountAt(t);
+            p.controls.scrapePosition = positionAt(t);
+            program->wake();
+            play(*program, p, out, static_cast<double>(kBufferFrames) / kRate);
+        }
+        p.controls.scrape = 0.0f;
+    };
+    const std::vector<float> pedals = hiHat ? std::vector<float>{0.0f, 0.7f} : std::vector<float>{0.0f};
+    for (const float pedal : pedals) {
+        p.controls.pedal = pedal;
+        // The same 80% of the strip, quicker each time (a scrape's amount follows the speed).
+        const double times[] = {2.0, 1.0, 0.5, 0.3};
+        const float amounts[] = {0.15f, 0.4f, 0.7f, 1.0f};
+        for (int i = 0; i < 4; ++i) {
+            scraped(times[i], [&](double) { return amounts[i]; }, [](double t) { return static_cast<float>(0.1 + 0.8 * t); });
+            play(*program, p, out, 0.4);
+        }
+        // A brush: back and forth 1.5 times a second, fastest in the middle of each sweep.
+        constexpr double kSweeps = 3.0 * 1.5;
+        scraped(3.0, [](double t) { return static_cast<float>(0.15 + 0.75 * std::abs(std::cos(6.283185307 * kSweeps * t))); },
+                [](double t) { return static_cast<float>(0.5 + 0.35 * std::sin(6.283185307 * kSweeps * t)); });
+        play(*program, p, out, 0.6);
+        // Struck, then scraped while it rings.
+        p.controls.position = 0.3f;
+        program->strike(0.7f);
+        play(*program, p, out, 0.15);
+        scraped(0.8, [](double) { return 0.6f; }, [](double t) { return static_cast<float>(0.3 + 0.5 * t); });
+        play(*program, p, out, 1.0);
+    }
+    return out;
+}
+
+void speedTest(const SynthPatch& patch, bool scraping = false) {
     constexpr int kPads = 8;
     constexpr double kSeconds = 10.0;
     std::vector<std::unique_ptr<SynthProgram>> pads;
@@ -253,6 +297,11 @@ void speedTest(const SynthPatch& patch) {
             if (b % 94 == i * 10) // every pad struck 8 times a second
                 pads[static_cast<std::size_t>(i)]->strike(0.9f);
             p.controls.position = 0.2f + 0.001f * static_cast<float>(b % 94); // a moving finger
+            if (scraping) { // and dragged all the time, as fast as it goes
+                p.controls.scrape = 1.0f;
+                p.controls.scrapePosition = p.controls.position;
+                pads[static_cast<std::size_t>(i)]->wake();
+            }
             if (patch.findType(NodeType::Jingles) != nullptr) { // shaken all the time: the most work
                 p.controls.side = static_cast<float>(std::sin(6.283185307 * 6.0 * b * kBufferFrames / kRate));
                 pads[static_cast<std::size_t>(i)]->wake();
@@ -263,7 +312,8 @@ void speedTest(const SynthPatch& patch) {
     }
     const double total = std::chrono::duration<double>(Clock::now() - start).count();
     std::printf("%-12s 8 pads: %5.2f%% of one core; slowest %d-frame buffer %5.1f%% of the time available\n",
-                patch.name.c_str(), 100.0 * total / kSeconds, kBufferFrames, 100.0 * worst * kRate / kBufferFrames);
+                (patch.name + (scraping ? " scraped" : "")).c_str(), 100.0 * total / kSeconds, kBufferFrames,
+                100.0 * worst * kRate / kBufferFrames);
 }
 
 // The room: 8 pads in it, all sounding all the time (the most work), with speakers and headphones.
@@ -373,6 +423,7 @@ int main(int argc, char** argv) {
                                     makeJazzKick(), makeHiHat(), makeTambourine(), makeTambourineDouble(),
                                     makeTambourineHeadless(), makeTambourineHeadlessDouble()}) {
         speedTest(patch);
+        speedTest(patch, true);
         if (argc > 1) {
             std::filesystem::create_directories(argv[1]);
             const bool hiHat = patch.findType(NodeType::Pedal) != nullptr;
@@ -381,6 +432,7 @@ int main(int argc, char** argv) {
             const bool tambourine = patch.findType(NodeType::Jingles) != nullptr;
             writeWav(std::filesystem::path(argv[1]) / (patch.name + ".wav"),
                      hiHat ? hiHatDemo(patch) : kick ? kickDemo(patch) : tambourine ? tambourineDemo(patch) : demo(patch));
+            writeWav(std::filesystem::path(argv[1]) / (patch.name + " - scraped.wav"), scrapeDemo(patch));
         }
     }
     return 0;

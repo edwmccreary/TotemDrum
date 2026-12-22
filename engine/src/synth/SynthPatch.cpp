@@ -19,6 +19,7 @@ constexpr OutputInfo kContactOut[] = {{"Contact", PortKind::Contact}};
 constexpr OutputInfo kSoundOut[] = {{"Sound", PortKind::Sound}};
 constexpr OutputInfo kHeadOut[] = {{"Sound", PortKind::Sound}, {"Air", PortKind::Sound}};
 constexpr OutputInfo kPedalOut[] = {{"Down", PortKind::Control}};
+constexpr OutputInfo kScrapeOut[] = {{"Amount", PortKind::Control}, {"Position", PortKind::Control}};
 // Clash: the force where they touch, in newtons, one block late. Linked to a Rattle it is the
 // sizzle of two cymbals beating against each other.
 constexpr OutputInfo kStopOut[] = {{"Contact", PortKind::Contact}, {"Clash", PortKind::Sound}};
@@ -48,6 +49,13 @@ constexpr ParamInfo kStopParams[] = {{"Open", "", 0.0f, 1.0f, 1.0f, kLinear},
                                      {"Speed", "m/s", 0.05f, 5.0f, 0.6f, kLog},  // fastest it closes or opens
                                      {"Position", "", 0.0f, 1.0f, 1.0f, kLinear},
                                      {"Width", "", 0.0f, 0.6f, 0.05f, kLinear}};
+constexpr ParamInfo kScraperParams[] = {{"Drag", "", 0.0f, 1.0f, 0.0f, kLinear},
+                                        {"Position", "", 0.0f, 1.0f, 0.5f, kLinear},
+                                        {"Level", "", 0.0f, 1.0f, 0.5f, kLinear},
+                                        {"Grain", "/s", 20.0f, 8000.0f, 1500.0f, kLog},
+                                        {"Hardness", "", 0.0f, 1.0f, 0.5f, kLinear},
+                                        {"Width", "", 0.0f, 0.6f, 0.05f, kLinear},
+                                        {"Ridges", "", 0.0f, 1.0f, 0.0f, kLinear}};
 constexpr ParamInfo kHeadParams[] = {{"Pitch", "Hz", 30.0f, 1200.0f, 110.0f, kLog},
                                      {"Decay", "s", 0.05f, 20.0f, 1.0f, kLog},
                                      {"High damping", "", 0.0f, 1.0f, 0.5f, kLinear},
@@ -106,6 +114,7 @@ const NodeInfo kNodes[] = {
     {"Pressure", {}, kValueOut},
     {"Side Motion", {}, kValueOut},
     {"Pedal", kPedalParams, kPedalOut},
+    {"Scrape", {}, kScrapeOut},
     {"Random", {}, kValueOut},
     {"LFO", kLfoParams, kValueOut},
     {"Envelope", kEnvelopeParams, kValueOut, true},
@@ -113,6 +122,7 @@ const NodeInfo kNodes[] = {
     {"Muting Hand", kHandParams, kContactOut},
     {"Force Input", kForceParams, kContactOut},
     {"Stop", kStopParams, kStopOut},
+    {"Scraper", kScraperParams, kContactOut},
     {"Head", kHeadParams, kHeadOut, false, true, true},
     {"Bar", kBarParams, kHeadOut, false, true, true},
     {"Cymbal", kCymbalParams, kSoundOut, false, true, false},

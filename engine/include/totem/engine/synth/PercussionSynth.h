@@ -13,9 +13,9 @@ namespace totem {
 // Plays the pads that have a calculated instrument instead of a sample, one per pad.
 //
 // Lane inputs: Gate (a strike), Pitch, Velocity, Pressure and the Control numbers for side
-// motion, finger position and size, and resting fingers (see Instrument.h). A strike uses the
-// finger position of whoever played it (player or sequencer). Pressure, side motion and resting
-// fingers follow whichever of the two is stronger. Note-off does nothing: a drum rings on.
+// motion, finger position and size, resting fingers and scraping (see Instrument.h). A strike uses
+// the finger position of whoever played it (player or sequencer). Pressure, side motion, resting
+// fingers and scraping follow whichever of the two is stronger. Note-off does nothing: a drum rings on.
 class PercussionSynth final : public Instrument {
 public:
     void prepare(double sampleRate) override;
