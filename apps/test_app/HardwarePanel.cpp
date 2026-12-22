@@ -138,7 +138,8 @@ ImVec4 HardwarePanel::displayRect() const {
 void HardwarePanel::press(ImVec2 mm) {
     release();
     if (!screenInOwnWindow_ && kDisplay.contains(mm))
-        screenRequested_ = true;
+        screenTouch_ = ImVec2{(mm.x - kDisplay.x) / kDisplay.w * static_cast<float>(app::kScreenWidth),
+                              (mm.y - kDisplay.y) / kDisplay.h * static_cast<float>(app::kScreenHeight)};
     for (int i = 0; i < hal::kNumTouchPads; ++i) {
         if (!padRect(i).contains(mm))
             continue;
@@ -448,22 +449,31 @@ void HardwarePanel::drawScreen(ImDrawList& out, const app::DrumMachine& machine,
         }
         out.AddLine(at(kSplit, 0.0f), at(kSplit, kH), IM_COL32(70, 70, 75, 255), std::max(1.0f, sx));
     }
+    const float line = std::max(1.0f, 2.0f * sx);
+    for (const app::ScreenView::Tab& tab : view.tabs) { // the page tabs, along the top
+        const ImVec2 a = at(tab.x, tab.y), b = at(tab.x + tab.w, tab.y + tab.h);
+        if (tab.open)
+            out.AddRectFilled(a, b, kScreenTextColour);
+        const ImU32 colour = tab.open ? IM_COL32(0, 0, 0, 255) : tab.enabled ? kScreenTextColour : kScreenHintColour;
+        fitted(tab.x + tab.w / 2.0f, tab.y + tab.h / 2.0f, tab.w * 0.86f, tab.h * 0.8f, tab.h * 0.4f, colour, tab.name);
+        out.AddRect(a, b, kScreenTextColour, 0.0f, 0, line);
+    }
     if (view.grid) {
         constexpr int kColumns = 4;
+        const float top = view.tabs.empty() ? 0.0f : static_cast<float>(app::kTabBarHeight);
         const float cellW = width / kColumns;
-        constexpr float kCellH = static_cast<float>(app::kScreenHeight) / 2.0f;
-        const float line = std::max(1.0f, 2.0f * sx);
+        const float cellH = (kH - top) / 2.0f;
         for (std::size_t i = 0; i < view.cells.size(); ++i) {
             const auto& cell = view.cells[i];
             const float x = left + cellW * static_cast<float>(i % kColumns);
-            const float y = kCellH * static_cast<float>(i / kColumns);
+            const float y = top + cellH * static_cast<float>(i / kColumns);
             if (cell.used) {
-                out.AddRectFilled(at(x, y), at(x + cellW * std::clamp(cell.value, 0.0f, 1.0f), y + kCellH),
+                out.AddRectFilled(at(x, y), at(x + cellW * std::clamp(cell.value, 0.0f, 1.0f), y + cellH),
                                   kScreenBarColour);
-                fitted(x + cellW / 2.0f, y + kCellH / 2.0f, cellW * 0.88f, kCellH * 0.8f, kCellH * 0.36f,
+                fitted(x + cellW / 2.0f, y + cellH / 2.0f, cellW * 0.88f, cellH * 0.8f, cellH * 0.36f,
                        kScreenTextColour, cell.name);
             }
-            out.AddRect(at(x, y), at(x + cellW, y + kCellH), kScreenTextColour, 0.0f, 0, line);
+            out.AddRect(at(x, y), at(x + cellW, y + cellH), kScreenTextColour, 0.0f, 0, line);
         }
     } else if (!view.room) {
         const float w = width, cx = left + width / 2.0f;

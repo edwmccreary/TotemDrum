@@ -24,7 +24,9 @@ namespace totem {
 
 inline constexpr int kMaxPatchNodes = 16;
 inline constexpr int kMaxPatchLinks = 48;
-inline constexpr int kMaxNodeParams = 8; // one per touch pad strip
+// Room for each node's settings, kept fixed so the audio thread never allocates; the edit pages
+// show any number of them, 8 to a page.
+inline constexpr int kMaxNodeParams = 32;
 inline constexpr int kMaxNodeOutputs = 2;
 inline constexpr int kMaxContacts = 4; // things touching one Head or Bar
 

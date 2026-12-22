@@ -17,16 +17,21 @@ struct PadParameter {
 };
 
 inline constexpr std::size_t kParametersPerPage = 8; // one for each touch pad
-inline constexpr std::size_t kMaxParameterPages = 8; // one for each pad button
 
-using ParameterPage = std::vector<PadParameter>; // up to kParametersPerPage
+// One edit page: up to kParametersPerPage settings, and its name on the page's tab.
+struct ParameterPage {
+    std::string name; // e.g. "Pad", "Room", "Cymbal", "Striker\nMuting Hand"
+    std::vector<PadParameter> settings;
+};
 
-// The settings of a pad, in pages of up to 8. Page 1 holds the pad's own settings (pitch, level,
-// pan, ...) and the Output nodes; page 2 where it stands in the room (in it or dry, X, Y, Z); then
-// come the other nodes of its instrument (patch nullptr = a sample pad), sound makers first. A
-// node's settings are never split over two pages. If the pad buttons run out before every node has
-// a page, page 1's free places are used too, and then page 2's. An Output that hears a cymbal's
-// Tone is shown as "Tone" (Tone Level, Tone Pan).
+// The settings of a pad, in pages of up to 8, as many pages as it takes. Page 1 ("Pad") holds the
+// pad's own settings (pitch, level, pan, ...) and the Output nodes; page 2 ("Room") where it stands
+// in the room (in it or dry, X, Y, Z); then come the other nodes of its instrument (patch nullptr =
+// a sample pad), sound makers first. A node goes on the first page with room for all its settings
+// and is never split, unless it has more than fit on a page: then it gets pages of its own
+// ("Cymbal\n1/2", "Cymbal\n2/2"). A page is named after the nodes on it, one a line. When an instrument
+// has two nodes of a type, the second is called "Cymbal 2" and so on, on the tabs and the settings
+// alike. An Output that hears a cymbal's Tone is shown as "Tone" (Tone Level, Tone Pan).
 std::vector<ParameterPage> parameterPages(const SynthPatch* patch);
 
 // Every page in one list, for choosing one of them.

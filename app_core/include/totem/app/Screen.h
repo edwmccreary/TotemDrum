@@ -4,6 +4,7 @@
 
 #include <array>
 #include <string>
+#include <vector>
 
 namespace totem::app {
 
@@ -33,6 +34,10 @@ inline constexpr int kScreenHeight = 480;
 // In main and edit mode it is split down the middle: the instrument on the left, the room (main)
 // or the settings (edit) on the right.
 inline constexpr int kSplitX = kScreenWidth / 2;
+// Edit mode: the bar of page tabs across the top of the right half, and its tabs.
+inline constexpr int kTabBarHeight = 64;
+inline constexpr int kTabWidth = 80;
+inline constexpr int kTabArrowWidth = 40; // the arrows that scroll the tabs, when they don't all fit
 
 struct ScreenView {
     FunctionMode mode = FunctionMode::Main;
@@ -49,8 +54,22 @@ struct ScreenView {
     std::string text;
     std::string hint; // smaller, under it; may be empty
 
-    // Edit mode with a page open: in the right half, a 2 x 4 grid, one cell per touch pad (pads 1-4
-    // on top).
+    // Edit mode with a pad chosen: a bar of tabs across the top of the right half, one for each of
+    // the pad's pages (see parameterPages()); a touch on one opens its page. When there are more
+    // than fit, the bar shows a few at a time, with arrows at its ends to scroll it.
+    struct Tab {
+        enum class Kind { Page, Back, Forward }; // Back / Forward: the arrows
+        Kind kind = Kind::Page;
+        int page = -1;    // Kind::Page: the page it opens
+        std::string name; // Kind::Page: the page's name, may hold line breaks
+        float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f; // where it is on the screen, in pixels
+        bool open = false;   // the page shown
+        bool enabled = true; // false: an arrow with no more tabs that way
+    };
+    std::vector<Tab> tabs;
+
+    // Under it, the page: a 2 x 4 grid, one cell per touch pad (pads 1-4 on top), from
+    // kTabBarHeight down.
     bool grid = false;
     struct Cell {
         bool used = false;

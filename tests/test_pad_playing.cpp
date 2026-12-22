@@ -681,9 +681,32 @@ TEST_CASE("Drum machine: edit mode pages, and the strips set the values") {
     CHECK(machine.editPad() == 1);
     CHECK(machine.editPage() == 0);
 
-    // A sample pad: a page of 8, then where it stands in the room.
+    // A touch on a tab opens its page; one that touches nothing does nothing.
+    auto tapTab = [&](const std::string& name) {
+        for (const auto& tab : machine.screen().tabs)
+            if (tab.kind == app::ScreenView::Tab::Kind::Page && tab.name == name)
+                return machine.touchScreen(tab.x + tab.w / 2.0f, tab.y + tab.h / 2.0f);
+        return false;
+    };
+    auto arrow = [&](app::ScreenView::Tab::Kind kind) {
+        for (const auto& tab : machine.screen().tabs)
+            if (tab.kind == kind)
+                return tab;
+        return app::ScreenView::Tab{};
+    };
+    using Kind = app::ScreenView::Tab::Kind;
+
+    // A sample pad: a page of 8, then where it stands in the room. Both tabs fit: no arrows.
     app::ScreenView view = machine.screen();
     REQUIRE(view.grid);
+    REQUIRE(view.tabs.size() == 2);
+    CHECK(view.tabs[0].name == "Pad");
+    CHECK(view.tabs[0].open);
+    CHECK(view.tabs[1].name == "Room");
+    CHECK_FALSE(view.tabs[1].open);
+    CHECK(view.tabs[0].y == 0.0f);
+    CHECK(view.tabs[0].x == static_cast<float>(app::kSplitX)); // over the right half
+    CHECK(view.tabs[0].h == static_cast<float>(app::kTabBarHeight));
     CHECK(view.cells[0].name == "Pitch");
     CHECK(view.cells[1].name == "Level");
     CHECK(std::all_of(view.cells.begin(), view.cells.end(), [](const auto& c) { return c.used; }));
@@ -701,9 +724,12 @@ TEST_CASE("Drum machine: edit mode pages, and the strips set the values") {
     strip(0, {});
     CHECK(machine.padSettings(0).gain == 1.0f); // pad 1 itself is unchanged
 
-    press(padButton(1)); // page 2: the room
+    CHECK_FALSE(machine.touchScreen(700.0f, 300.0f)); // the grid, not a tab
+    CHECK_FALSE(machine.touchScreen(100.0f, 20.0f));  // the instrument's half
+    CHECK(tapTab("Room"));
     CHECK(machine.editPage() == 1);
     view = machine.screen();
+    CHECK(view.tabs[1].open);
     CHECK(view.cells[0].name == "In\nroom");
     CHECK(view.cells[1].name == "Room\nX");
     CHECK(view.cells[3].name == "Room\nZ");
@@ -718,30 +744,31 @@ TEST_CASE("Drum machine: edit mode pages, and the strips set the values") {
     strip(0, {0.1f}); // the bottom half: dry
     CHECK_FALSE(machine.padSettings(1).inRoom);
     strip(0, {});
-    press(padButton(0));
+    CHECK(tapTab("Pad"));
+    CHECK(machine.editPage() == 0);
 
-    // An instrument: its nodes fill the next pages.
+    // An instrument: its nodes fill the next pages, named after them.
     std::string error;
     REQUIRE(machine.setPadPatch(1, makeHandDrum(), error));
     const auto pages = app::parameterPages(machine.padPatch(1));
     CHECK(pages.size() >= 4);
-    CHECK(std::all_of(pages.begin(), pages.end(), [](const auto& p) { return !p.empty() && p.size() <= 8; }));
-    REQUIRE(pages.size() < 8);
-    press(padButton(2)); // page 3: the head (page 2 is the room)
+    CHECK(std::all_of(pages.begin(), pages.end(),
+                      [](const auto& p) { return !p.settings.empty() && p.settings.size() <= 8 && !p.name.empty(); }));
+    CHECK(pages[2].name == "Head");
+    CHECK(tapTab("Head"));
     CHECK(machine.editPage() == 2);
     CHECK(machine.screen().cells[0].name == "Head\nPitch");
     strip(1, {0.92f}); // its decay, at the top
-    CHECK(machine.parameterValue(1, pages[2][1].target) == doctest::Approx(1.0f));
+    CHECK(machine.parameterValue(1, pages[2].settings[1].target) == doctest::Approx(1.0f));
     strip(1, {});
-    press(padButton(7)); // there is no page 8
-    CHECK(machine.editPage() == 2);
 
     // A crash: its cymbal's Tone has an Output of its own, beside the main one on the first page;
-    // and every setting has a place.
+    // every setting has a place; and its second cymbal (the bell) and second stick are numbered.
     const SynthPatch crash = makeMediumCrash();
     const auto crashPages = app::parameterPages(&crash);
     auto onFirst = [&](const std::string& name) {
-        return std::any_of(crashPages[0].begin(), crashPages[0].end(), [&](const auto& p) { return p.name == name; });
+        return std::any_of(crashPages[0].settings.begin(), crashPages[0].settings.end(),
+                           [&](const auto& p) { return p.name == name; });
     };
     CHECK(onFirst("Output\nLevel"));
     CHECK(onFirst("Tone\nLevel"));
@@ -750,17 +777,63 @@ TEST_CASE("Drum machine: edit mode pages, and the strips set the values") {
     for (const PatchNode& n : crash.nodes)
         settings += nodeInfo(n.type).params.size();
     CHECK(app::allParameters(&crash).size() == settings);
+    auto named = [&](const std::string& name) {
+        return std::any_of(crashPages.begin(), crashPages.end(), [&](const auto& p) { return p.name == name; });
+    };
+    CHECK(named("Cymbal"));
+    CHECK(named("Cymbal 2"));
+    const auto all = app::allParameters(&crash);
+    CHECK(std::any_of(all.begin(), all.end(), [](const auto& p) { return p.name == "Cymbal 2\nPitch"; }));
 
-    // Hold F4 and press a pad button: another pad, and edit mode stays on.
-    hold(app::ids::kButtonEdit, true);
+    // More pages than fit along the bar: arrows at its ends scroll it, and the open tab stays in view.
+    REQUIRE(machine.setPadPatch(1, crash, error));
+    const int count = static_cast<int>(crashPages.size());
+    REQUIRE(count * app::kTabWidth > app::kScreenWidth - app::kSplitX);
+    view = machine.screen();
+    CHECK(view.tabs.front().kind == Kind::Back);
+    CHECK_FALSE(view.tabs.front().enabled); // nothing before the first
+    CHECK(view.tabs.back().kind == Kind::Forward);
+    CHECK(view.tabs.back().enabled);
+    CHECK(view.tabs.back().x + view.tabs.back().w == static_cast<float>(app::kScreenWidth));
+    const auto inView = static_cast<int>(view.tabs.size()) - 2;
+    CHECK(inView >= 3);
+    CHECK(view.tabs[1].page == 0);
+    for (std::size_t i = 1; i + 1 < view.tabs.size(); ++i) // side by side, between the arrows
+        CHECK(view.tabs[i].x == view.tabs[i - 1].x + view.tabs[i - 1].w);
+    const auto back = arrow(Kind::Back);
+    CHECK_FALSE(machine.touchScreen(back.x + 5.0f, back.y + 5.0f)); // can't go back further
+    const auto forward = arrow(Kind::Forward);
+    const int before = machine.editPage();
+    CHECK(machine.touchScreen(forward.x + 5.0f, forward.y + 5.0f));
+    CHECK(machine.editTabsFrom() == 1);
+    CHECK(machine.screen().tabs[1].page == 1);
+    CHECK(machine.editPage() == before); // scrolling doesn't change the page
+    for (int i = 0; i < count; ++i)
+        machine.touchScreen(forward.x + 5.0f, forward.y + 5.0f);
+    CHECK(machine.editTabsFrom() == count - inView); // up to the last
+    CHECK_FALSE(arrow(Kind::Forward).enabled);
+    CHECK(arrow(Kind::Back).enabled);
+    CHECK(machine.screen().tabs[static_cast<std::size_t>(inView)].page == count - 1);
+    CHECK(tapTab(crashPages[static_cast<std::size_t>(count - 1)].name));
+    CHECK(machine.editPage() == count - 1);
+    machine.openEditPage(0); // back to the first: its tab comes into view
+    CHECK(machine.editTabsFrom() == 0);
+    machine.openEditPage(count - 1);
+    CHECK(machine.editTabsFrom() == count - inView);
+    machine.openEditPage(count); // there is no such page
+    CHECK(machine.editPage() == count - 1);
+
+    // A pad button chooses another pad, and edit mode stays on; F4 turns it off.
     press(padButton(4));
-    CHECK(machine.padButtonLit(4));
-    hold(app::ids::kButtonEdit, false);
-    CHECK(machine.functionMode() == app::FunctionMode::Edit);
     CHECK(machine.editPad() == 4);
+    CHECK(machine.padButtonLit(4));
+    CHECK_FALSE(machine.padButtonLit(1));
+    CHECK(machine.functionMode() == app::FunctionMode::Edit);
     CHECK(machine.editPage() == 0);
+    CHECK(machine.editTabsFrom() == 0);
     press(app::ids::kButtonEdit);
     CHECK(machine.functionMode() == app::FunctionMode::Main);
+    CHECK(machine.screen().tabs.empty());
 }
 
 TEST_CASE("Scales go up past the octave") {

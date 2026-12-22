@@ -24,7 +24,7 @@ dragged along the strip act on the calculation itself, so they change the sound 
 | Sound | audio | Head → Tube → Output |
 
 `canConnect()` refuses links that make no sense and says why, so an editor can show the reason. Limits per instrument:
-16 nodes, 48 links, 8 settings per node (one per touch strip), 4 things touching one body. Links can't form a circle.
+16 nodes, 48 links, up to 32 settings per node (the edit pages show 8 at a time, on as many pages as it takes), 4 things touching one body. Links can't form a circle.
 
 ## How it works
 

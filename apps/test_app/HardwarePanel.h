@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 namespace totem::testapp {
@@ -55,10 +56,11 @@ public:
     void drawScreen(ImDrawList& out, const app::DrumMachine& machine, ImVec2 origin, ImVec2 end) const;
 
     // The touch display can have a window of its own (see main.cpp). While it has, the panel
-    // leaves its display area blank; otherwise it draws the screen there, and a click on it asks
-    // for the window again (takeScreenRequest()).
+    // leaves its display area blank; otherwise it draws the screen there, and a click on it is a
+    // touch on the screen (takeScreenTouch(), in screen pixels). A click that touches nothing
+    // there asks for the window again.
     void setScreenInOwnWindow(bool own) { screenInOwnWindow_ = own; }
-    bool takeScreenRequest() { return std::exchange(screenRequested_, false); }
+    std::optional<ImVec2> takeScreenTouch() { return std::exchange(screenTouch_, std::nullopt); }
     // Where the display is in this window, in pixels: x, y, width, height.
     ImVec4 displayRect() const;
 
@@ -103,7 +105,7 @@ private:
     std::array<Fingers, hal::kNumTouchPads> fingers_{};
     int latchedButton_ = -1;
     bool screenInOwnWindow_ = false;
-    bool screenRequested_ = false;
+    std::optional<ImVec2> screenTouch_;
 
     // What the mouse is holding down.
     Grab grab_ = Grab::None;

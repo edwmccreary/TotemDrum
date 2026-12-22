@@ -392,7 +392,7 @@ void DrumMachine::setFunctionMode(FunctionMode mode) {
     controlledPad_ = -1;
     editPad_ = -1;
     editPage_ = 0;
-    editButtonHeld_ = false;
+    editTabsFrom_ = 0;
 }
 
 void DrumMachine::setControlledPad(int pad) {
@@ -416,10 +416,11 @@ void DrumMachine::setPadControlParameter(int pad, const LevelTarget& target) {
 }
 
 void DrumMachine::selectEditPad(int pad) {
-    if (pad < -1 || pad >= kNumPads)
+    if (pad < -1 || pad >= kNumPads || pad == editPad_)
         return;
     editPad_ = pad;
     editPage_ = 0;
+    editTabsFrom_ = 0;
     if (mode_ == FunctionMode::Edit)
         send(cmd::pinView(std::max(pad, 0), pad >= 0)); // the picture shows the pad being edited
 }
@@ -448,15 +449,56 @@ void DrumMachine::updateListening() {
     send(cmd::setRoomParam(RoomParam::Headphones, headphones ? 1.0f : 0.0f));
 }
 
+namespace {
+
+// How many page tabs are in view at a time, out of `pages`.
+int tabsInView(int pages) {
+    constexpr int bar = kScreenWidth - kSplitX;
+    if (pages * kTabWidth <= bar)
+        return pages;
+    return (bar - 2 * kTabArrowWidth) / kTabWidth;
+}
+
+} // namespace
+
 void DrumMachine::openEditPage(int page) {
-    if (editPad_ >= 0 && page >= 0 && static_cast<std::size_t>(page) < parameterPages(padPatch(editPad_)).size())
-        editPage_ = page;
+    if (editPad_ < 0)
+        return;
+    const int pages = static_cast<int>(parameterPages(padPatch(editPad_)).size());
+    if (page < 0 || page >= pages)
+        return;
+    editPage_ = page;
+    const int inView = tabsInView(pages);
+    editTabsFrom_ = std::clamp(editTabsFrom_, std::max(0, page - inView + 1), page);
+}
+
+void DrumMachine::scrollEditTabs(int tabs) {
+    if (editPad_ < 0)
+        return;
+    const int pages = static_cast<int>(parameterPages(padPatch(editPad_)).size());
+    editTabsFrom_ = std::clamp(editTabsFrom_ + tabs, 0, pages - tabsInView(pages));
+}
+
+bool DrumMachine::touchScreen(float x, float y) {
+    for (const ScreenView::Tab& tab : screen().tabs) {
+        if (x < tab.x || x >= tab.x + tab.w || y < tab.y || y >= tab.y + tab.h)
+            continue;
+        if (!tab.enabled)
+            return false;
+        switch (tab.kind) {
+        case ScreenView::Tab::Kind::Page: openEditPage(tab.page); break;
+        case ScreenView::Tab::Kind::Back: scrollEditTabs(-1); break;
+        case ScreenView::Tab::Kind::Forward: scrollEditTabs(1); break;
+        }
+        return true;
+    }
+    return false;
 }
 
 bool DrumMachine::padButtonLit(int pad) const {
     switch (mode_) {
     case FunctionMode::PadControl: return pad == controlledPad_;
-    case FunctionMode::Edit: return editPad_ >= 0 && pad == (editButtonHeld_ ? editPad_ : editPage_);
+    case FunctionMode::Edit: return pad == editPad_;
     default: return touchPad(pad).mode == PadMode::FreePlay;
     }
 }
@@ -481,10 +523,27 @@ ScreenView DrumMachine::screen() const {
             break;
         }
         const auto pages = parameterPages(padPatch(editPad_));
-        const ParameterPage& page = pages[static_cast<std::size_t>(std::min<int>(editPage_, static_cast<int>(pages.size()) - 1))];
+        const int count = static_cast<int>(pages.size());
+        const int open = std::min(editPage_, count - 1);
+        const int inView = tabsInView(count);
+        const int from = std::clamp(editTabsFrom_, 0, count - inView);
+        using Tab = ScreenView::Tab;
+        auto x = static_cast<float>(kSplitX);
+        constexpr auto h = static_cast<float>(kTabBarHeight);
+        if (inView < count)
+            view.tabs.push_back({Tab::Kind::Back, -1, "<", x, 0.0f, kTabArrowWidth, h, false, from > 0});
+        for (int i = from; i < from + inView; ++i) {
+            view.tabs.push_back({Tab::Kind::Page, i, pages[static_cast<std::size_t>(i)].name, x + (inView < count ? kTabArrowWidth : 0.0f), 0.0f,
+                                 kTabWidth, h, i == open, true});
+            x += kTabWidth;
+        }
+        if (inView < count)
+            view.tabs.push_back({Tab::Kind::Forward, -1, ">", static_cast<float>(kScreenWidth - kTabArrowWidth), 0.0f,
+                                 kTabArrowWidth, h, false, from + inView < count});
+        const auto& settings = pages[static_cast<std::size_t>(open)].settings;
         view.grid = true;
-        for (std::size_t i = 0; i < page.size() && i < view.cells.size(); ++i)
-            view.cells[i] = {true, page[i].name, parameterValue(editPad_, page[i].target)};
+        for (std::size_t i = 0; i < settings.size() && i < view.cells.size(); ++i)
+            view.cells[i] = {true, settings[i].name, parameterValue(editPad_, settings[i].target)};
         break;
     }
     default: break;
@@ -495,32 +554,8 @@ ScreenView DrumMachine::screen() const {
 void DrumMachine::padButton(int pad) {
     switch (mode_) {
     case FunctionMode::PadControl: setControlledPad(pad); break;
-    case FunctionMode::Edit:
-        if (editPad_ < 0 || editButtonHeld_) {
-            selectEditPad(pad);
-            editButtonUsed_ = editButtonHeld_;
-        } else {
-            openEditPage(pad);
-        }
-        break;
+    case FunctionMode::Edit: selectEditPad(pad); break;
     default: setPadMode(pad, touchPad(pad).mode == PadMode::Sequencer ? PadMode::FreePlay : PadMode::Sequencer); break;
-    }
-}
-
-// F4: a press turns edit mode on. In edit mode, a press and release turns it off, unless a pad
-// was chosen while it was held.
-void DrumMachine::editButton(bool down) {
-    if (down) {
-        if (mode_ != FunctionMode::Edit) {
-            setFunctionMode(FunctionMode::Edit);
-            return;
-        }
-        editButtonHeld_ = true;
-        editButtonUsed_ = false;
-    } else if (editButtonHeld_) {
-        editButtonHeld_ = false;
-        if (!editButtonUsed_)
-            setFunctionMode(FunctionMode::Main);
     }
 }
 
@@ -660,7 +695,10 @@ void DrumMachine::handleControl(const hal::ControlEvent& e) {
             if (down)
                 setFunctionMode(mode_ == FunctionMode::PadControl ? FunctionMode::Main : FunctionMode::PadControl);
             break;
-        case ids::kButtonEdit: editButton(down); break;
+        case ids::kButtonEdit:
+            if (down)
+                setFunctionMode(mode_ == FunctionMode::Edit ? FunctionMode::Main : FunctionMode::Edit);
+            break;
         case ids::kButtonSequence:
             if (down)
                 setFunctionMode(mode_ == FunctionMode::Sequence ? FunctionMode::Main : FunctionMode::Sequence);
@@ -819,7 +857,7 @@ void DrumMachine::editTouch(int id) {
     const auto pages = parameterPages(padPatch(editPad_));
     if (static_cast<std::size_t>(editPage_) >= pages.size())
         return;
-    const ParameterPage& page = pages[static_cast<std::size_t>(editPage_)];
+    const auto& page = pages[static_cast<std::size_t>(editPage_)].settings;
     if (static_cast<std::size_t>(id) >= page.size())
         return;
     setParameterValue(editPad_, page[static_cast<std::size_t>(id)].target,

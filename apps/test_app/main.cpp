@@ -362,7 +362,7 @@ void drawPanel(app::DrumMachine& machine, app::Memory& memory, MainTab& mainTab,
                            "Right Ctrl: record on/off    Right Alt: undo    Mouse wheel: jog (Shift = x10)\n"
                            "Touch pads: Q A Z / W S X / ... / I K , (top, middle, bottom)    Pad buttons: 1 - 8\n"
                            "Numpad 1 - 5: F1 - F5    F1: note repeat on/off    F3 (hold) + touch strip: pad pitch\n"
-                           "F2: pad control on/off    F4: edit on/off (hold F4 + pad button: another pad)    F5: sequence");
+                           "F2: pad control on/off    F4: edit on/off (pad button: the pad; click the tabs on the screen: its pages)    F5: sequence");
     ImGui::SeparatorText("Audio");
     const auto& audio = machine.audioDevice();
     ImGui::Text("%s / %s, %.0f Hz, %u frames (%.2f ms)", audio.apiName().c_str(), audio.deviceName().c_str(),
@@ -445,6 +445,23 @@ void placeScreenWindow(SDL_Window* screen, SDL_Window* hardware, testapp::Hardwa
     SDL_SetWindowPosition(screen, x + static_cast<int>(std::lround(display.x)), y + static_cast<int>(std::lround(display.y)));
 }
 
+// Where the touch display is in the screen window: as large as fits, keeping its 800 x 480 shape.
+// Returns its top left corner, and its scale in window pixels per screen pixel.
+ImVec2 screenWindowPlace(SDL_Window* window, float& scale) {
+    int width = 0, height = 0;
+    SDL_GetWindowSize(window, &width, &height);
+    const auto w = static_cast<float>(width), h = static_cast<float>(height);
+    scale = std::min(w / static_cast<float>(app::kScreenWidth), h / static_cast<float>(app::kScreenHeight));
+    return {(w - scale * static_cast<float>(app::kScreenWidth)) / 2.0f, (h - scale * static_cast<float>(app::kScreenHeight)) / 2.0f};
+}
+
+// A point in the screen window, in screen pixels.
+ImVec2 screenWindowPoint(SDL_Window* window, float x, float y) {
+    float scale = 1.0f;
+    const ImVec2 corner = screenWindowPlace(window, scale);
+    return {(x - corner.x) / scale, (y - corner.y) / scale};
+}
+
 // The touch display, as large as fits in the screen window, keeping its 800 x 480 shape.
 void drawScreenWindow(SDL_Window* window, const testapp::HardwarePanel& panel, const app::DrumMachine& machine) {
     ImGuiIO& io = ImGui::GetIO();
@@ -457,10 +474,9 @@ void drawScreenWindow(SDL_Window* window, const testapp::HardwarePanel& panel, c
     ImGui::NewFrame();
     ImDrawList& out = *ImGui::GetBackgroundDrawList();
     out.AddRectFilled(ImVec2(0.0f, 0.0f), io.DisplaySize, IM_COL32(0, 0, 0, 255));
-    const float scale = std::min(io.DisplaySize.x / static_cast<float>(app::kScreenWidth),
-                                 io.DisplaySize.y / static_cast<float>(app::kScreenHeight));
+    float scale = 1.0f;
+    const ImVec2 origin = screenWindowPlace(window, scale);
     const ImVec2 size{scale * static_cast<float>(app::kScreenWidth), scale * static_cast<float>(app::kScreenHeight)};
-    const ImVec2 origin{(io.DisplaySize.x - size.x) / 2.0f, (io.DisplaySize.y - size.y) / 2.0f};
     panel.drawScreen(out, machine, origin, ImVec2(origin.x + size.x, origin.y + size.y));
 }
 
@@ -580,6 +596,11 @@ int main(int argc, char** argv) {
                     keyboard.handle(event);
                 if (SDL_GetWindowFromEvent(&event) == hardwareWindow.window)
                     hardware.handle(event);
+                if (SDL_GetWindowFromEvent(&event) == screenWindow.window && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+                    event.button.button == SDL_BUTTON_LEFT) {
+                    const ImVec2 at = screenWindowPoint(screenWindow.window, event.button.x, event.button.y);
+                    machine.touchScreen(at.x, at.y);
+                }
                 if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && SDL_GetWindowFromEvent(&event) == screenWindow.window) {
                     SDL_HideWindow(screenWindow.window); // the screen goes back on the panel
                     hardware.setScreenInOwnWindow(false);
@@ -590,7 +611,8 @@ int main(int argc, char** argv) {
             } while (SDL_PollEvent(&event));
         }
 
-        if (hardware.takeScreenRequest()) { // the display on the panel was clicked: its window again
+        // A click on the display on the panel touches the screen; one on nothing brings its window back.
+        if (const auto touch = hardware.takeScreenTouch(); touch && !machine.touchScreen(touch->x, touch->y)) {
             placeScreenWindow(screenWindow.window, hardwareWindow.window, hardware);
             SDL_ShowWindow(screenWindow.window);
             hardware.setScreenInOwnWindow(true);

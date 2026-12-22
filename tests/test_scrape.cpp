@@ -211,7 +211,7 @@ TEST_CASE("Scraping: every instrument has a Scrape input and a Scraper on its bo
             return l.from == scraper && to != nullptr &&
                    (to->type == NodeType::Head || to->type == NodeType::Bar || to->type == NodeType::Cymbal);
         }));
-        // The edit pages have room for every setting (8 pages of 8).
+        // The edit pages have room for every setting.
         std::size_t settings = 3; // the pad's own pitch, level and pan
         for (const PatchNode& n : patch.nodes)
             settings += nodeInfo(n.type).params.size();

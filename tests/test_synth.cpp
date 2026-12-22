@@ -1002,3 +1002,8 @@ TEST_CASE("Engine: pads switch between samples and instruments") {
     CHECK(engine.activeVoiceCount() == 0);
 }
 
+
+TEST_CASE("Every node's settings fit in the room kept for them") {
+    for (int t = 0; t < static_cast<int>(NodeType::Count); ++t)
+        CHECK(nodeInfo(static_cast<NodeType>(t)).params.size() <= static_cast<std::size_t>(kMaxNodeParams));
+}

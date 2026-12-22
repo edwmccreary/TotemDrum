@@ -102,11 +102,14 @@ The **Hardware** window represents the front panel and is played with the mouse:
   value of one setting. By default it's the pitch: pads 1-8 go up the scale from the root note (both chosen in the
   Test App window). Other settings go from lowest (pad 1) to highest (pad 8). Recorded notes keep their value. The
   pad's own settings don't change, so it sounds as before once F2 is off.
-* **Edit (F4):** press a pad button to choose a pad, then the pad buttons open its pages 1-8. The left half shows
-  that pad's instrument (whatever else is played), the right half the page: up to 8 settings in a 2 x 4 grid, one per
-  touch pad (pads 1-4 on top). Where your finger touches a strip sets the value: the bottom end is the lowest, the top
-  end the highest. Page 1 is the pad's own settings (pitch, level, pan, output), page 2 where it stands in the room
-  (in the room or dry, X, Y, Z), then the instrument's parts. Hold F4 and press a pad button to choose another pad.
+* **Edit (F4):** press a pad button to choose the pad to edit; press another to edit that one. The left half shows
+  that pad's instrument (whatever else is played), the right half its settings. Along the top of the right half is a
+  bar of tabs, one for each page, named after what is on it ("Pad", "Room", "Cymbal", ...): touch a tab to open its
+  page. When there are more tabs than fit, touch the arrows at the ends of the bar to scroll it. A page holds up to 8
+  settings in a 2 x 4 grid, one per touch pad (pads 1-4 on top). Where your finger touches a strip sets the value:
+  the bottom end is the lowest, the top end the highest. Page 1 is the pad's own settings (pitch, level, pan,
+  outputs), page 2 where it stands in the room (in the room or dry, X, Y, Z), then the instrument's parts, as many
+  pages as they take. In the test app, click the tabs on the screen.
 
 **Free play and recording.** Hitting a pad that is in free play while recording clears what was recorded on it and
 records it afresh; the pad switches back to sequencer mode.

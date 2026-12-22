@@ -175,13 +175,18 @@ public:
     const LevelTarget& padControlParameter(int pad) const { return levelTargets_[static_cast<std::size_t>(pad)]; }
     void setPadControlParameter(int pad, const LevelTarget& target);
 
-    // Edit (F4): a pad button chooses the pad, then the pad buttons open its pages 1-8 (see
-    // parameterPages()). Hold F4 and press a pad button to choose another pad. On a page, where a
-    // finger touches pad N sets setting N.
+    // Edit (F4): a pad button chooses the pad; the tabs on the touch display open its pages (see
+    // parameterPages() and ScreenView::tabs). On a page, where a finger touches pad N sets setting N.
     int editPad() const { return editPad_; } // -1 = none chosen yet
     int editPage() const { return editPage_; }
+    int editTabsFrom() const { return editTabsFrom_; } // the first tab in view, when they don't all fit
     void selectEditPad(int pad);
-    void openEditPage(int page);
+    void openEditPage(int page); // and scrolls the tabs so that its tab is in view
+    void scrollEditTabs(int tabs); // + towards the last
+
+    // A finger on the touch display, in screen pixels (see Screen.h). Returns false if there is
+    // nothing there to touch.
+    bool touchScreen(float x, float y);
 
     // Note repeat: while on, a held pad repeats at a speed set by the finger. F1 toggles it.
     void setNoteRepeat(bool on);
@@ -246,7 +251,6 @@ private:
     void handleTouch(const hal::ControlEvent& event);
     void sendSide(int pad, float side);
     void padButton(int pad);
-    void editButton(bool down);
     int soundPad(int pad) const; // the pad a touch pad plays now
     int route(int pad) const;    // where what a touch pad does goes
     void playStrike(int pad, float velocity);
@@ -321,8 +325,7 @@ private:
     std::array<float, kNumPads> levelSent_{}; // kLevelControl, as last sent to each pad
     int editPad_ = -1;
     int editPage_ = 0;
-    bool editButtonHeld_ = false; // F4 held while in edit mode...
-    bool editButtonUsed_ = false; // ...and a pad was chosen with it, so it stays on
+    int editTabsFrom_ = 0;
     // Per touch pad: whether its strike is sounding, and on which pad (pad control plays another).
     std::array<bool, kNumPads> sounding_{};
     std::array<int, kNumPads> routed_{};
