@@ -52,7 +52,11 @@ struct RecordingCanvas final : app::Canvas {
     void polyline(std::span<const app::Vec2>, app::Colour, float, bool) override { ++shapes; }
     void fill(std::span<const app::Vec2>, app::Colour) override { ++shapes; }
     void circle(app::Vec2, float, app::Colour, float) override { ++shapes; }
-    void disc(app::Vec2, float, app::Colour) override { ++shapes; }
+    int discs = 0;
+    void disc(app::Vec2, float, app::Colour) override {
+        ++shapes;
+        ++discs;
+    }
     void mesh(std::span<const app::Vec2> points, std::span<const app::Colour> colours,
               std::span<const std::uint16_t> triangles) override {
         ++shapes;
@@ -270,7 +274,7 @@ TEST_CASE("Hi-hat: the view tells how far apart the cymbals are, and the screen 
 
 TEST_CASE("Main screen draws every instrument, a sample pad and no pad at all") {
     for (const SynthPatch& patch : {makeHandDrum(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeMarimba(), makeRockKick(), makeJazzKick(), makeHiHat(),
-                                    makeTambourine(), makeTambourineDouble(), makeTambourineHeadless(), makeTambourineHeadlessDouble()}) {
+                                    makeTambourine(), makeTambourineDouble(), makeTambourineHeadless(), makeTambourineHeadlessDouble(), makeThinCrash(), makeMediumCrash()}) {
         INFO(patch.name);
         auto program = compiled(patch);
         program->watch(true);
@@ -376,6 +380,51 @@ TEST_CASE("Main screen: a tambourine shows its jingles, and from the side the fr
         CHECK(rightmost > 30.0f);
         CHECK(leftmost < -30.0f);
         CHECK(hardest > 0.1f);
+    }
+}
+
+TEST_CASE("Main screen: a crash shows from the side on its stand, rocking after a hit; its bell glows when struck") {
+    for (const SynthPatch& patch : {makeThinCrash(), makeMediumCrash()}) {
+        INFO(patch.name);
+        // Struck at `position`; then 0.5 s of frames. The furthest it leaned, the highest line in the
+        // column on the right, and the discs in the last frame.
+        struct Seen {
+            float lean = 0.0f, highest = 1e9f;
+            int discs = 0;
+        };
+        auto play = [&](float position) {
+            auto program = compiled(patch);
+            program->watch(true);
+            SynthProgram::RenderParams params;
+            params.controls.position = position;
+            std::vector<float> l(800), r(800);
+            app::InstrumentVisual visual;
+            InstrumentView view;
+            view.pad = 2;
+            view.synth = true;
+            Seen seen;
+            for (int i = 0; i < 30; ++i) {
+                if (i == 1) {
+                    program->strike(0.9f);
+                    view.hits = 1;
+                }
+                program->render(params, l.data(), r.data(), 800);
+                program->fillView(view);
+                RecordingCanvas canvas;
+                visual.draw(canvas, view, nullptr, i / 60.0);
+                for (int n = 0; n < view.nodeCount; ++n)
+                    if (view.nodes[static_cast<std::size_t>(n)].type == NodeType::Swing)
+                        seen.lean = std::max(seen.lean, std::abs(view.nodes[static_cast<std::size_t>(n)].control[0]));
+                seen.highest = std::min(seen.highest, canvas.highestLineOnTheRight);
+                seen.discs = canvas.discs; // in the last frame: the strike gone, the bell still ringing
+            }
+            return seen;
+        };
+        const Seen edge = play(1.0f), bell = play(0.0f);
+        MESSAGE(patch.name, ": leans ", edge.lean * 30.0f, " degrees; discs drawn, edge ", edge.discs, ", bell ", bell.discs);
+        CHECK(edge.highest < 200.0f); // the column on the right: the crash from the side
+        CHECK(edge.lean * 30.0f > 3.0f);
+        CHECK(bell.discs > edge.discs); // the bell glowing, from above and from the side
     }
 }
 

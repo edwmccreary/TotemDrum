@@ -140,10 +140,12 @@ SynthPatch allPresets(int i) {
     case 8: return makeTambourine();
     case 9: return makeTambourineDouble();
     case 10: return makeTambourineHeadless();
-    default: return makeTambourineHeadlessDouble();
+    case 11: return makeTambourineHeadlessDouble();
+    case 12: return makeThinCrash();
+    default: return makeMediumCrash();
     }
 }
-constexpr int kPresets = 12;
+constexpr int kPresets = 14;
 
 hal::StripFrame finger(float position) {
     hal::StripFrame f;

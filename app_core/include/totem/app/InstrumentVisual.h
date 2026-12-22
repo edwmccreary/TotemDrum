@@ -36,6 +36,12 @@ struct TouchPadState;
 //   Noise          sparks at the strike: colour from Tone, streaks instead of dots with Focus.
 //   Cymbal         drawn like a Head, with its bell in the middle and the strip from the bell to
 //                  the edge. A Rattle hearing it glints across it as it shimmers.
+//   Crash          (a Cymbal with a Swing) a second Cymbal is its bell: it glows gold in the middle
+//                  as it rings. On the right, the crash from the side on its stand: leaning as the
+//                  swing says (towards you on the left, with a fading trail of where it was), bending
+//                  as it vibrates, the stick coming down where the strip says, the hand on it while
+//                  the pad is pressed, and the sound beaming out of its face, stronger the more it
+//                  faces you; and how far it leans.
 //   Stop (hi-hat)  the bottom cymbal shows beside the top one, as far out as the cymbals are apart;
 //                  pressed together, the rim glows lavender; clashing, the rim sparkles. On the
 //                  right, the hi-hat from the side: the gap opening and closing, the pedal and the
@@ -117,6 +123,10 @@ private:
     void drawStopContact(Canvas& canvas, const InstrumentView& view, const NodeView& stop, const Layout& layout);
     void drawHiHatSide(Canvas& canvas, const InstrumentView& view, const BodyView& body, const NodeView& stop,
                        const TouchPadState* touch, float top, float bottom);
+    void drawBell(Canvas& canvas, const BodyView& bell, const Layout& layout);
+    float bellGlow(const BodyView& bell) const;
+    void drawCrashSide(Canvas& canvas, const InstrumentView& view, const BodyView& body, const BodyView* bell,
+                       const NodeView& swing, double seconds, float top, float bottom);
     void drawKickSide(Canvas& canvas, const InstrumentView& view, const BodyView& batter, const BodyView& front,
                       const Layout& layout, double seconds, float top, float bottom);
     void drawTambourine(Canvas& canvas, Canvas& sideCanvas, const InstrumentView& view, const TouchPadState* touch,
@@ -162,6 +172,8 @@ private:
     std::array<float, kMaxJingles> flash_{};
     float jinglePeak_ = 0.0f;
     std::vector<std::pair<double, float>> frameTrail_;
+    // A crash: how far it leaned over the last moments (seconds, degrees).
+    std::vector<std::pair<double, float>> tiltTrail_;
     struct ScrapeMark {
         double at;  // seconds
         Vec2 point;

@@ -180,6 +180,35 @@ Stereo kickDemo(const SynthPatch& patch) {
     return out;
 }
 
+// Crash: edge hits soft to hard; from the bell to the edge; a crash choked by pressing hard, then
+// one dulled by a light touch; then a hard crash left to ring out, rocking on its stand.
+Stereo crashDemo(const SynthPatch& patch) {
+    auto program = compiled(patch);
+    SynthProgram::RenderParams p;
+    Stereo out;
+    p.controls.position = 0.9f;
+    for (float velocity : {0.2f, 0.4f, 0.6f, 0.8f, 1.0f}) {
+        program->strike(velocity);
+        play(*program, p, out, 1.5);
+    }
+    for (float position : {0.0f, 0.1f, 0.3f, 0.5f, 0.7f, 1.0f}) {
+        p.controls.position = position;
+        program->strike(0.7f);
+        play(*program, p, out, 1.5);
+    }
+    p.controls.position = 0.9f;
+    for (float press : {1.0f, 0.2f}) {
+        program->strike(0.9f);
+        play(*program, p, out, 0.6);
+        p.controls.pressure = press;
+        play(*program, p, out, 1.4);
+        p.controls.pressure = 0.0f;
+    }
+    program->strike(1.0f);
+    play(*program, p, out, 7.0);
+    return out;
+}
+
 // Plays with the side motion (and pressure) following `side(t)`, updated every 64 samples as the
 // hardware would send it.
 template <class Side>
@@ -421,7 +450,8 @@ int main(int argc, char** argv) {
     }
     for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeRockKick(),
                                     makeJazzKick(), makeHiHat(), makeTambourine(), makeTambourineDouble(),
-                                    makeTambourineHeadless(), makeTambourineHeadlessDouble()}) {
+                                    makeTambourineHeadless(), makeTambourineHeadlessDouble(), makeThinCrash(),
+                                    makeMediumCrash()}) {
         speedTest(patch);
         speedTest(patch, true);
         if (argc > 1) {
@@ -430,8 +460,10 @@ int main(int argc, char** argv) {
             const bool kick = std::count_if(patch.nodes.begin(), patch.nodes.end(),
                                             [](const PatchNode& n) { return n.type == NodeType::Head; }) == 2;
             const bool tambourine = patch.findType(NodeType::Jingles) != nullptr;
+            const bool crash = patch.findType(NodeType::Swing) != nullptr;
             writeWav(std::filesystem::path(argv[1]) / (patch.name + ".wav"),
-                     hiHat ? hiHatDemo(patch) : kick ? kickDemo(patch) : tambourine ? tambourineDemo(patch) : demo(patch));
+                     hiHat ? hiHatDemo(patch) : kick ? kickDemo(patch) : tambourine ? tambourineDemo(patch)
+                     : crash ? crashDemo(patch) : demo(patch));
             writeWav(std::filesystem::path(argv[1]) / (patch.name + " - scraped.wav"), scrapeDemo(patch));
         }
     }

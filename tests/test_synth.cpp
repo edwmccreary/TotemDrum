@@ -1,6 +1,7 @@
 // The percussion synthesizer: checks its physics, not just that it makes a sound.
 
 #include "totem/engine/Engine.h"
+#include "totem/engine/synth/InstrumentView.h"
 #include "totem/engine/synth/SynthPatch.h"
 #include "totem/engine/synth/SynthProgram.h"
 
@@ -671,6 +672,122 @@ TEST_CASE("Tambourine: side motion wakes a pad that has gone quiet") {
     CHECK(loudest > 0.05f);
 }
 
+// The swing node's Tilt: how far the cymbal leans towards the listener, 1 = 30 degrees.
+float tiltOf(SynthProgram& program) {
+    InstrumentView view;
+    program.fillView(view);
+    for (int i = 0; i < view.nodeCount; ++i)
+        if (view.nodes[static_cast<std::size_t>(i)].type == NodeType::Swing)
+            return view.nodes[static_cast<std::size_t>(i)].control[0];
+    FAIL("no Swing node");
+    return 0.0f;
+}
+
+// The furthest it leans in the next `seconds`, looked at every 10 ms.
+float furthestLean(Player& player, double seconds) {
+    float most = 0.0f;
+    Signal s;
+    for (double t = 0.0; t < seconds; t += 0.01) {
+        player.render(s, static_cast<int>(0.01 * kRate));
+        most = std::max(most, std::abs(tiltOf(*player.program)));
+    }
+    return most;
+}
+
+TEST_CASE("Crash: the bell is clear and darker, the edge crashes and rings on; the medium one rings longer") {
+    double sustain[2] = {};
+    int i = 0;
+    for (const SynthPatch& patch : {makeThinCrash(), makeMediumCrash()}) {
+        INFO(patch.name);
+        auto hit = [&](float position) {
+            Player player(patch);
+            player.params.controls.position = position;
+            return player.hit(0.8f, 3.5);
+        };
+        const Signal bell = hit(0.0f), bow = hit(0.5f), edge = hit(0.9f);
+        const double loud = rms(edge, 0.0, 0.5);
+        sustain[i++] = rms(edge, 2.5, 3.0) / loud;
+        MESSAGE(patch.name, ": brightness bell ", brightness(bell), ", bow ", brightness(bow), ", edge ", brightness(edge),
+                "; rms bell ", rms(bell, 0.0, 0.5), ", edge ", loud, ", edge at 1 s ", rms(edge, 1.0, 1.2), ", at 2.5 s ",
+                rms(edge, 2.5, 3.0));
+        CHECK(brightness(bell) < 0.6 * brightness(edge));
+        CHECK(rms(bell, 0.0, 0.5) > 0.4 * loud); // as loud as a crash, near enough
+        CHECK(rms(bell, 0.0, 0.5) < 2.5 * loud);
+        CHECK(rms(edge, 1.0, 1.2) > 0.05 * loud); // a crash rings on
+        CHECK(peak(edge) < 1.0f);
+    }
+    CHECK(sustain[1] > 2.0 * sustain[0]); // the thin one is shorter
+}
+
+TEST_CASE("Crash: pressing hard chokes it, the bell too; a light touch only dulls it") {
+    for (const SynthPatch& patch : {makeThinCrash(), makeMediumCrash()}) {
+        INFO(patch.name);
+        auto pressed = [&](float position, float pressure) {
+            Player player(patch);
+            player.params.controls.position = position;
+            const Signal before = player.hit(0.8f, 0.5);
+            player.params.controls.pressure = pressure;
+            Signal after;
+            player.render(after, static_cast<int>(0.6 * kRate));
+            return rms(after, 0.2, 0.3) / rms(before, 0.45, 0.5);
+        };
+        const double free = pressed(0.9f, 0.0f), light = pressed(0.9f, 0.2f), hard = pressed(0.9f, 1.0f);
+        const double bell = pressed(0.0f, 1.0f);
+        MESSAGE(patch.name, ": 0.2-0.3 s after pressing, of what it was: free ", free, ", light ", light, ", hard ", hard,
+                "; the bell held hard ", bell);
+        CHECK(hard < 0.01);
+        CHECK(bell < 0.05);
+        CHECK(light < 0.8 * free);
+        CHECK(light > 10.0 * hard);
+    }
+}
+
+TEST_CASE("Crash: a hit rocks it on its stand, more at the edge, and the sound swells and fades as it leans") {
+    for (const SynthPatch& patch : {makeThinCrash(), makeMediumCrash()}) {
+        INFO(patch.name);
+        auto lean = [&](float position, float pressure, double seconds) {
+            Player player(patch);
+            player.params.controls.position = position;
+            player.params.controls.pressure = pressure;
+            Signal s;
+            player.render(s, 480);
+            player.program->strike(1.0f);
+            return furthestLean(player, seconds);
+        };
+        const float edge = lean(1.0f, 0.0f, 1.0f), bell = lean(0.0f, 0.0f, 1.0f), held = lean(1.0f, 1.0f, 1.0f);
+        Player player(patch);
+        player.params.controls.position = 1.0f;
+        player.program->strike(1.0f);
+        const float first = furthestLean(player, 1.0f);
+        furthestLean(player, 2.0f);
+        const float later = furthestLean(player, 1.0f); // 3-4 s after
+        MESSAGE(patch.name, ": leans ", edge * 30.0f, " degrees hit at the edge, ", bell * 30.0f, " at the bell, ", held * 30.0f,
+                " held; 3-4 s later ", later * 30.0f);
+        CHECK(edge * 30.0f > 4.0f);
+        CHECK(edge * 30.0f < 25.0f);
+        CHECK(bell < 0.2f * edge);
+        CHECK(held < 0.1f * edge);
+        CHECK(later > 0.1f * first); // it rocks for a long while
+        CHECK(later < 0.8f * first);
+
+        // The same hit with and without the swell: the difference comes and goes.
+        SynthPatch still = patch;
+        still.set(still.findType(NodeType::Swing)->id, param::swing::Depth, 0.0f);
+        Player a(patch), b(still);
+        a.params.controls.position = b.params.controls.position = 0.9f;
+        const Signal swelling = a.hit(1.0f, 2.0), plain = b.hit(1.0f, 2.0);
+        double louder = 0.0, quieter = 0.0;
+        for (double t = 0.05; t < 2.0; t += 0.05) {
+            const double ratio = 20.0 * std::log10(rms(swelling, t, t + 0.05) / rms(plain, t, t + 0.05));
+            louder = std::max(louder, ratio);
+            quieter = std::min(quieter, ratio);
+        }
+        MESSAGE(patch.name, ": swells up to ", louder, " dB and fades to ", quieter, " dB");
+        CHECK(louder > 2.0);
+        CHECK(quieter < -2.0);
+    }
+}
+
 TEST_CASE("Any settings stay stable") {
     std::mt19937 random(1);
     std::uniform_real_distribution<float> unit(0.0f, 1.0f);
@@ -678,7 +795,7 @@ TEST_CASE("Any settings stay stable") {
         for (int round = 0; round < 60; ++round) {
             const bool alone = round % 3 == 0; // without a tube, which can go on collecting sound
             const SynthPatch presets[] = {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeRockKick(), makeJazzKick(), makeHiHat(),
-                                  makeTambourine(), makeTambourineDouble(), makeTambourineHeadless(), makeTambourineHeadlessDouble()};
+                                  makeTambourine(), makeTambourineDouble(), makeTambourineHeadless(), makeTambourineHeadlessDouble(), makeThinCrash(), makeMediumCrash()};
             SynthPatch patch = alone ? Plain(std::array{NodeType::Head, NodeType::Bar, NodeType::Cymbal}[static_cast<std::size_t>(round / 3 % 3)]).patch
                                      : presets[static_cast<std::size_t>(round) % std::size(presets)];
             for (PatchNode& n : patch.nodes)
@@ -787,7 +904,7 @@ TEST_CASE("Force input: a measured push plays the drum") {
 
 TEST_CASE("Preset loudness") {
     for (const SynthPatch& patch : {makeHandDrum(), makeMarimba(), makeTablaDayan(), makeTablaBayan(), makeSnare(), makeRockKick(), makeJazzKick(), makeHiHat(),
-                                  makeTambourine(), makeTambourineDouble(), makeTambourineHeadless(), makeTambourineHeadlessDouble()})
+                                  makeTambourine(), makeTambourineDouble(), makeTambourineHeadless(), makeTambourineHeadlessDouble(), makeThinCrash(), makeMediumCrash()})
         for (float position : {0.1f, 0.3f, 0.5f}) {
             Player player(patch);
             player.params.controls.position = position;

@@ -17,6 +17,7 @@ namespace totem {
 //   Control  a changing value moves a setting   (Finger position -> any setting of any node)
 //   Trigger  also Strike -> Jingles: the hit jolts the tambourine's frame
 //   Sound    also into Jingles: a force in newtons that shakes the frame (a Scraper's Slip)
+//   Trigger  also Strike -> Swing: the hit tilts the cymbal on its stand
 //   Contact  something touches something        (Striker, Muting Hand, Force Input, Stop, Scraper -> Head, Bar, Cymbal)
 //   Sound    audio                              (Head -> Tube -> Output)
 // Links may not form a circle.
@@ -54,6 +55,7 @@ enum class NodeType : std::uint8_t {
     Noise,
     Rattle, // buzzes while the sound it hears is loud enough: snare wires
     Jingles, // a tambourine's jingles, thrown about in their slots as the frame moves
+    Swing,   // a cymbal rocking on its stand: its sound swells as it tilts towards you and away
     // Sound shaping
     Filter,
     Drive,
@@ -181,6 +183,22 @@ namespace rattle { enum { Tone, Focus, Gap, Release }; }
 //   Jolt   how fast a hit on the pad throws the frame
 //   Choke  fingers holding the jingles: they ring shorter and hardly move
 namespace jingles { enum { Tone, Ring, Slots, Rows, Gap, Hand, Jolt, Choke }; }
+// Swing: a cymbal rocking on its stand after a hit. The cymbal's sound is linked through it, and
+// swells as its face tilts towards the listener and fades as it tilts away (the highs most: a
+// large plate beams them out of its face). Its Tilt output is how far it leans towards the listener
+// (1 = kShownTilt), for linking or drawing.
+// The stand is a little stiffer one way than the other, so the cymbal wobbles: the swell comes and
+// goes slowly as well.
+//   Rate      how many times a second it rocks
+//   Decay     how long it keeps rocking (until it is 60 dB smaller)
+//   Kick      degrees a full-strength hit at the edge tilts it
+//   Depth     how much the sound swells with the tilt: 0 = not at all
+//   Position  where the hit lands, 0 = the bell (hardly tilts it) .. 1 = the edge (link Finger here)
+//   Hold      a hand holding the cymbal: it stops rocking, and hits hardly tilt it (link Pressure here)
+namespace swing {
+enum { Rate, Decay, Kick, Depth, Position, Hold };
+inline constexpr float kShownTilt = 30.0f; // degrees at a Tilt of 1
+} // namespace swing
 namespace filter { enum { Cutoff, Resonance, Shape }; }
 namespace drive { enum { Amount }; }
 namespace output { enum { Level, Pan }; }
@@ -195,6 +213,10 @@ SynthPatch makeMarimba(); // pad pitch 0 = C4
 SynthPatch makeRockKick(); // 22", pillow, ported front head: short and punchy
 SynthPatch makeJazzKick(); // 18", open, both heads whole: tonal, rings
 SynthPatch makeHiHat();   // the lowest third of the strip is the pedal
+// Crash cymbals: the strip runs from the bell to the edge, pressing chokes them, and they rock on
+// their stands.
+SynthPatch makeThinCrash();   // 16", thin: quick, dark and short
+SynthPatch makeMediumCrash(); // 18", medium: brighter, louder, a longer wash
 // Tambourines: side motion shakes them, the strip is where the hand lands (centre to rim),
 // pressing chokes the jingles.
 SynthPatch makeTambourine();           // 10", a head, one row of jingles

@@ -24,6 +24,7 @@ constexpr OutputInfo kScrapeOut[] = {{"Amount", PortKind::Control}, {"Position",
 // sizzle of two cymbals beating against each other.
 constexpr OutputInfo kStopOut[] = {{"Contact", PortKind::Contact}, {"Clash", PortKind::Sound}};
 constexpr OutputInfo kScraperOut[] = {{"Contact", PortKind::Contact}, {"Slip", PortKind::Sound}};
+constexpr OutputInfo kSwingOut[] = {{"Sound", PortKind::Sound}, {"Tilt", PortKind::Control}};
 
 constexpr ParamInfo kLfoParams[] = {{"Rate", "Hz", 0.05f, 30.0f, 5.0f, kLog}};
 constexpr ParamInfo kEnvelopeParams[] = {{"Attack", "ms", 0.1f, 2000.0f, 1.0f, kLog},
@@ -101,6 +102,12 @@ constexpr ParamInfo kJinglesParams[] = {{"Tone", "Hz", 1500.0f, 12000.0f, 5500.0
                                         {"Hand", "mm", -40.0f, 40.0f, 0.0f, kLinear}, // where the hand holds the frame
                                         {"Jolt", "m/s", 0.0f, 3.0f, 0.8f, kLinear},  // a hit throws the frame this fast
                                         {"Choke", "", 0.0f, 1.0f, 0.0f, kLinear}};
+constexpr ParamInfo kSwingParams[] = {{"Rate", "Hz", 0.3f, 6.0f, 2.0f, kLog},
+                                      {"Decay", "s", 0.2f, 20.0f, 5.0f, kLog},
+                                      {"Kick", "deg", 0.0f, 25.0f, 8.0f, kLinear},
+                                      {"Depth", "", 0.0f, 1.0f, 0.5f, kLinear},
+                                      {"Position", "", 0.0f, 1.0f, 1.0f, kLinear},
+                                      {"Hold", "", 0.0f, 1.0f, 0.0f, kLinear}};
 constexpr ParamInfo kFilterParams[] = {{"Cutoff", "Hz", 20.0f, 18000.0f, 2000.0f, kLog},
                                        {"Resonance", "", 0.0f, 1.0f, 0.2f, kLinear},
                                        {"Shape", "", 0.0f, 1.0f, 0.0f, kLinear}}; // 0 low, 0.5 band, 1 high pass
@@ -132,6 +139,7 @@ const NodeInfo kNodes[] = {
     {"Noise", kNoiseParams, kSoundOut, true},
     {"Rattle", kRattleParams, kSoundOut, false, false, true},
     {"Jingles", kJinglesParams, kSoundOut, true, false, true},
+    {"Swing", kSwingParams, kSwingOut, true, false, true},
     {"Filter", kFilterParams, kSoundOut, false, false, true},
     {"Drive", kDriveParams, kSoundOut, false, false, true},
     {"Output", kOutputParams, {}, false, false, true},

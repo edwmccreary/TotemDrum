@@ -471,6 +471,8 @@ std::vector<InstrumentPreset> factoryInstruments() {
         {makeTambourine, arcPlace(8, 1.2f)},
         {makeTambourineDouble, arcPlace(-1, 1.2f)},
         {makeTambourineHeadless, arcPlace(9, 1.2f)},
+        {makeThinCrash, arcPlace(2, 1.5f)},   // up over the snare, by the hi-hat
+        {makeMediumCrash, arcPlace(6, 1.6f)}, // up on the other side
     };
     std::vector<InstrumentPreset> presets;
     for (const Made& m : made) {

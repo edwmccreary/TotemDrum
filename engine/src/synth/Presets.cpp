@@ -579,6 +579,134 @@ SynthPatch makeHiHat() {
     return p;
 }
 
+// Crash cymbals: one cymbal on a stand, the same model as the hi-hat's top one, larger and
+// thinner, so lower and longer, with more wash (from the cascade alone: no Rattle shimmer needed).
+// The strip runs from the bell (the bottom) to the edge (the top): towards the edge the stick's
+// shoulder catches it, harder and wider, and the full crash comes out. The bell, at the bottom of the strip, is thick: it rings on its own, clear and
+// long, with little wash. It is a small Cymbal of its own, struck by a second stick that strikes
+// hard only near the bottom of the strip (the finger takes away its weight and speed further up).
+// Pressing the pad grabs the cymbal: lightly, it dulls it; hard, it chokes it (and the bell) and
+// stops it rocking. A hit rocks it on its stand (Swing), the more the nearer the edge, and the wash
+// swells and fades as it leans towards you and away.
+namespace {
+struct CrashKind {
+    const char* name;
+    float pitch;        // Hz
+    float decay;        // s: the low modes, which hold the energy the wash is made from (the wash
+                        // fades twice as fast as they do, once the cymbal is quiet)
+    float highDamping;
+    float weight;       // g
+    float cascade;
+    float washDecay;    // ms
+    float bellPitch;    // Hz
+    float bellDecay;    // s
+    float rate;         // Hz it rocks on the stand
+    float kick;         // degrees a full hit at the edge rocks it
+    float level;        // dB
+};
+
+// Where the bottom of the strip strikes: the bell, just out from the rod (which holds the middle
+// still, so a stick there makes no sound).
+constexpr float kBell = 0.12f;
+// How far up the strip the bell still sounds out (above it, its stick hardly touches it).
+constexpr float kBellReach = 0.35f;
+constexpr float kBellLevel = 0.15f; // the small, light bell moves a lot: heard as loud as a crash
+
+SynthPatch makeCrash(const CrashKind& k) {
+    Builder b;
+    b.patch.name = k.name;
+    const auto strike = b.add(NodeType::Strike, 0.05f, 0.1f);
+    const auto finger = b.add(NodeType::Finger, 0.05f, 0.3f);
+    const auto pressure = b.add(NodeType::Pressure, 0.05f, 0.6f);
+    const auto stick = b.add(NodeType::Striker, 0.3f, 0.2f);
+    const auto hand = b.add(NodeType::MutingHand, 0.3f, 0.5f);
+    const auto cymbal = b.add(NodeType::Cymbal, 0.55f, 0.4f);
+    const auto bellStick = b.add(NodeType::Striker, 0.3f, 0.05f);
+    const auto bell = b.add(NodeType::Cymbal, 0.55f, 0.1f);
+    const auto swing = b.add(NodeType::Swing, 0.8f, 0.55f);
+    const auto output = b.add(NodeType::Output, 0.95f, 0.4f);
+
+    auto& p = b.patch;
+    p.set(stick, param::striker::Hardness, 0.85f);
+    p.set(stick, param::striker::Weight, 12.0f);
+    p.set(stick, param::striker::Position, kBell); // the bottom of the strip: on the bell, beside the rod
+    p.set(stick, param::striker::Width, 0.02f);
+    p.set(stick, param::striker::Edge, 0.6f); // the shoulder of the stick on the edge
+    p.set(stick, param::striker::Damping, 0.15f);
+    p.set(stick, param::striker::Speed, 5.0f);
+    // The bell's stick: as the main one at the bottom of the strip; by kBellReach up it is a
+    // feather drifting onto it.
+    p.set(bellStick, param::striker::Hardness, 0.9f);
+    p.set(bellStick, param::striker::Weight, 12.0f);
+    p.set(bellStick, param::striker::Position, 0.6f);
+    p.set(bellStick, param::striker::Width, 0.02f);
+    p.set(bellStick, param::striker::Damping, 0.15f);
+    p.set(bellStick, param::striker::Speed, 5.0f);
+    p.set(bell, param::body::Pitch, k.bellPitch);
+    p.set(bell, param::body::Decay, k.bellDecay);
+    p.set(bell, param::body::HighDamping, 0.6f); // its highest partials die first: a clear ping
+    p.set(bell, param::body::Weight, 60.0f);
+    p.set(bell, param::body::Centre, 0.0f);
+    // A light touch is fingertips on the bow, dulling it; pressing harder, the hand moves out and
+    // grabs the edge, firmer and firmer, and chokes it.
+    p.set(hand, param::hand::Position, 0.4f);
+    p.set(hand, param::hand::Width, 0.1f);
+    p.set(hand, param::hand::Amount, 0.0f);
+    p.set(cymbal, param::body::Pitch, k.pitch);
+    p.set(cymbal, param::body::Decay, k.decay);
+    p.set(cymbal, param::body::HighDamping, k.highDamping);
+    p.set(cymbal, param::body::Weight, k.weight);
+    p.set(cymbal, param::body::Centre, 0.0f);
+    p.set(cymbal, param::cymbal::Cascade, k.cascade);
+    p.set(cymbal, param::cymbal::WashDecay, k.washDecay);
+    p.set(swing, param::swing::Rate, k.rate);
+    p.set(swing, param::swing::Decay, 12.0f);
+    p.set(swing, param::swing::Kick, k.kick);
+    p.set(swing, param::swing::Depth, 0.8f);
+    p.set(swing, param::swing::Position, 0.0f); // all of it comes from the finger
+    p.set(swing, param::swing::Hold, 0.0f);
+    p.set(output, param::output::Level, k.level);
+
+    b.link(strike, 0, stick);
+    b.link(strike, 0, swing);
+    b.link(finger, 0, stick, param::striker::Position, 1.0f - kBell);
+    b.link(finger, 0, swing, param::swing::Position);
+    b.link(stick, 0, cymbal);
+    b.link(strike, 0, bellStick);
+    {
+        const NodeInfo& striker = nodeInfo(NodeType::Striker);
+        const float weight = striker.params[param::striker::Weight].toNormalised(12.0f);
+        const float speed = striker.params[param::striker::Speed].toNormalised(5.0f);
+        b.link(finger, 0, bellStick, param::striker::Weight, -weight / kBellReach);
+        b.link(finger, 0, bellStick, param::striker::Speed, -speed / kBellReach);
+    }
+    b.link(bellStick, 0, bell);
+    b.link(pressure, 0, bell, param::body::Decay, -1.0f); // the hand on the cymbal stops the bell too
+    b.link(bell, 0, swing, 0, kBellLevel);
+    b.link(pressure, 0, hand, param::hand::Amount, 0.5f);
+    b.link(pressure, 0, hand, param::hand::Position, 0.6f);
+    b.link(pressure, 0, swing, param::swing::Hold);
+    b.link(hand, 0, cymbal);
+    b.link(cymbal, 0, swing);
+    b.link(swing, 0, output);
+    // The stick's tip over the lathed grooves, as on the hi-hat, but a bigger, thinner cymbal.
+    b.scrape(cymbal, {.level = 0.5f, .grain = 2000.0f, .hardness = 0.85f, .width = 0.02f, .ridges = 0.6f, .grip = 0.2f});
+    return p;
+}
+} // namespace
+
+SynthPatch makeThinCrash() {
+    return makeCrash({.name = "Thin Crash", .pitch = 300.0f, .decay = 14.0f, .highDamping = 0.35f, .weight = 200.0f,
+                      .cascade = 0.1f, .washDecay = 25.0f, .bellPitch = 900.0f, .bellDecay = 3.0f, .rate = 2.6f, .kick = 12.0f,
+                      .level = -5.0f});
+}
+
+SynthPatch makeMediumCrash() {
+    return makeCrash({.name = "Medium Crash", .pitch = 250.0f, .decay = 25.0f, .highDamping = 0.2f, .weight = 320.0f,
+                      .cascade = 0.08f, .washDecay = 40.0f, .bellPitch = 760.0f, .bellDecay = 4.5f, .rate = 2.1f, .kick = 9.0f,
+                      .level = -8.5f});
+}
+
 SynthPatch makeMarimba() {
     Builder b;
     b.patch.name = "Marimba";

@@ -12,7 +12,7 @@ dragged along the strip act on the calculation itself, so they change the sound 
 | Moving values | Random, LFO, Envelope |
 | Things that touch | Striker, Muting Hand, Force Input, Stop (the bottom cymbal of a hi-hat), Scraper |
 | Things that vibrate | Head (drum skin), Bar (marimba), Cymbal, Tube (air in a shell or tube), Noise, Rattle (snare wires), Jingles (a tambourine's) |
-| Sound shaping | Filter, Drive, Output |
+| Sound shaping | Filter, Drive, Swing (a cymbal rocking on its stand), Output |
 
 `SynthPatch.cpp` lists every node's settings, ranges and units. There are four kinds of link:
 
@@ -49,9 +49,11 @@ dragged along the strip act on the calculation itself, so they change the sound 
   quieter, since a thin plate's low modes hardly radiate: they hold the energy and feed the high ones. The high modes
   ring too long and too narrowly to blend the noise, so it would come out as tones; two ways to widen them:
   `Wash decay` limits how long they ring (heard louder the sooner they die), `Wander` makes their pitches drift a
-  little. The *Hi-Hat* uses Cascade and Wash decay. (An earlier `Coupling`,
-  a cheap von Kármán plate, is in the git history: it gathered the energy into single modes instead of spreading it.) `totem_synth_lab FILE.wav hihat SETTING VALUE ...` renders the hi-hat demo
-  with other cymbal settings.
+  little. The *Hi-Hat* and the crashes use Cascade and Wash decay. Once the cymbal is quiet, the noise fades twice as
+  fast (in dB) as the low modes that feed it, so for a long wash the low modes need a long `Decay` (the crashes:
+  14 and 25 s) and a gentle Cascade. (An earlier `Coupling`, a cheap von Kármán plate, is in the git history: it
+  gathered the energy into single modes instead of spreading it.) `totem_synth_lab FILE.wav hihat SETTING VALUE ...`
+  renders the hi-hat demo with other cymbal settings.
 * **Stop** is something the body rests on or clashes with: the bottom cymbal of a hi-hat. `Open` sets the gap to it
   (below the touch point it presses in), and it travels there at most at `Speed`. Closing fast, the two clap together
   (the "chick"); nearly closed, a ringing cymbal beats against it (its `Clash` output, linked to a Rattle, is the
@@ -70,6 +72,14 @@ dragged along the strip act on the calculation itself, so they change the sound 
   jingles: they hardly move and ring short. Side motion wakes a pad that has gone quiet, and `DrumMachine` sends a
   tambourine's side motion whether it was struck or not (and shows that pad on the main screen). Sound linked into
   Jingles is a force in newtons on the frame: a Scraper's `Slip` linked there shakes it.
+* **Swing** is a cymbal rocking on its stand after a hit. A strike (a Trigger link) tilts it by up to `Kick` degrees,
+  the more the harder it is hit and the nearer the edge (`Position`, linked from the Finger: at the bell it hardly
+  moves); it rocks `Rate` times a second until it settles (`Decay`). The stand is a little stiffer one way than the
+  other, so it wobbles: the lean towards you grows and shrinks slowly. The cymbal's sound is linked through it and
+  swells as its face turns towards you and fades as it turns away, the highs most (a plate much wider than their
+  wavelength beams them out of its face), by as much as `Depth` says (0: not at all). `Hold` is a hand holding the
+  cymbal (linked from Pressure): it stops rocking, and hits hardly move it. Its `Tilt` output is how far it leans
+  towards you (1 = 30 degrees), to link to anything or to draw.
 * **Scrape** is a finger pressed on the strip and dragged along it: `Amount` (0 = not moving .. 1 = as fast and firm as
   it goes) and `Position` (where that finger is). Like every input it can be linked to any setting.
 * **Scraper** is something dragged over the body: a fingertip, a stick, a brush. The surface is rough, so it is knocked
@@ -109,13 +119,14 @@ corrected to what they would have been. Only the hardness that `Edge` gave the s
 | Snare | Stick on the top skin, wires buzzing underneath. Brighter towards the rim. Drag a finger over it for a brush sweep: a fine hiss, and the wires answer it |
 | Tambourine, Tambourine Double | 10", a skin, one or two rows of brass jingles. Move the pad side to side to shake it: gently does nothing, the faster, the more the jingles crash. Strike it to hit it: low on the strip in the middle (the skin's thump, few jingles), high by the rim (bright, more jingle). Press the pad to choke the jingles. Drag a finger over it for a thumb roll: the thumb sticks and slips, and each slip shakes the jingles (the link from the Scraper's Slip to the Jingles) |
 | Headless Tambourine, Headless Double | A plastic ring with a handle and steel jingles (brighter, ringing longer). The same playing; a hit knocks the frame |
+| Thin Crash, Medium Crash | 16" thin (quick, darker, shorter) and 18" medium (brighter, louder, a longer wash). The strip runs from the bell (the bottom) to the edge (the top). The bell is a clear, darker ping that rings on (a small Cymbal of its own, struck by a second stick that only strikes hard near the bottom of the strip); out on the bow, a ping with some wash; at the edge the stick's shoulder catches it, harder and wider, and the full crash blooms. Press the pad to grab it: lightly, fingertips on the bow dull it; harder, the hand moves out and grabs the edge and chokes it, the bell too, and stops it rocking. A hit rocks it on its stand (Swing), more at the edge: the wash swells and fades as it leans towards you and away. Dragged: the stick's tip over the grooves |
 | Hi-hat | Lowest third of the strip: the pedal. No finger: open, ringing. Finger at the top of the third: half open, sizzling. Lower: closed, a short "tsk", tighter the lower. Land quickly on it: the "chick". Above it: the stick, from the bell to the edge. Dragged above the pedal: the stick's tip over the grooves, a metallic zip that rises with the speed |
 
 Every instrument scrapes when a finger is dragged over it; the others quietly: the dayan (smooth patch, rougher
 skin), the tambourines (a thumb on the skin; a fingernail on the headless ones' plastic ring), the marimba (smooth
 rosewood) and the kicks (a felt beater, hardly anything). Each one's Scraper `Level` sets how much. Most also stick
 and slip a little (`Grip`): the marimba most (a bar that sings at its own pitch when dragged slowly), the bayan, the
-hand drum and the headless tambourines' ring less, the dayan and hi-hat a touch; the snare and kicks not at all.
+hand drum and the headless tambourines' ring less, the dayan, hi-hat and crashes a touch; the snare and kicks not at all.
 
 These are calculated, not copied from recordings: change them by ear.
 
@@ -149,7 +160,7 @@ These are calculated, not copied from recordings: change them by ear.
 | `engine/src/synth/Jingles.cpp` | Jingles |
 | `engine/src/synth/Nodes.cpp` | All other nodes |
 | `app_core/ScrapeTracker.h` | How fast a finger moves along the strip, and how much that scrapes |
-| `engine/src/synth/Presets.cpp` | Hand drum, marimba, tabla dayan and bayan, rock and jazz kicks, snare, hi-hat, tambourines |
+| `engine/src/synth/Presets.cpp` | Hand drum, marimba, tabla dayan and bayan, rock and jazz kicks, snare, hi-hat, crashes, tambourines |
 | `engine/Room.h`, `engine/src/Room.cpp` | The room the pads are heard in: where things stand, the echo paths, the sound |
 
 ## The room
@@ -187,7 +198,7 @@ marimba, and 6.7% with closed hi-hats (the most work: the cymbals touch all the 
 the desktop PC: about 9-10% (rock) and 8% (jazz) for 8 pads; tambourines shaken all the time on the desktop: 7-9%
 with one row of jingles, 11-14% with two. All 8 pads scraped all the time, as fast as it goes, add about 3-5% (desktop
 PC): the hand drum, tabla and snare 8-10%, the kicks 11-13%, the hi-hat 13%, the tambourines 7-19%, the marimba 2.5%
-(with stick-slip).
+(with stick-slip). The crashes: 9% for 8 pads, 12-13% scraped (desktop PC).
 Each instrument also gets a `NAME - scraped.wav` demo: dragged slowly, then faster; swept as a brush; dragged over a hit.
 
 ## Stages
@@ -195,7 +206,7 @@ Each instrument also gets a `NAME - scraped.wav` demo: dragged slowly, then fast
 1. **Done:** the engine, hand drum, marimba.
 2. **Done:** tabla (dayan and bayan as separate instruments) and snare.
 3. Tambourine: **done** (headed and headless, one or two rows of jingles).
-4. Hi-hat and kicks (rock and jazz): **done.** Crash: next.
+4. Hi-hat, kicks (rock and jazz) and crashes (thin 16" and medium 18"): **done.**
 5. The node editor on the touch display.
 
 Scraping (a finger dragged along a pressed pad): grit and stick-slip **done** on every instrument.

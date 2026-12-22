@@ -234,6 +234,11 @@ void InstrumentPanel::draw(app::DrumMachine& machine, app::Memory& memory) {
         useInstrument(machine, 1, makeJazzKick(), 0.0f);
     }
     ImGui::SameLine();
+    if (ImGui::Button("Crashes on 3-4")) { // pad 3 thin 16", pad 4 medium 18"
+        useInstrument(machine, 2, makeThinCrash(), 0.0f);
+        useInstrument(machine, 3, makeMediumCrash(), 0.0f);
+    }
+    ImGui::SameLine();
     if (ImGui::Button("Tambourines on 5-8")) { // Shift + drag a pad sideways to shake it
         useInstrument(machine, 4, makeTambourine(), 0.0f);
         useInstrument(machine, 5, makeTambourineDouble(), 0.0f);
@@ -276,6 +281,10 @@ void InstrumentPanel::draw(app::DrumMachine& machine, app::Memory& memory) {
             useInstrument(machine, pad_, makeSnare(), 0.0f);
         if (ImGui::Selectable("Hi-Hat"))
             useInstrument(machine, pad_, makeHiHat(), 0.0f);
+        if (ImGui::Selectable("Thin Crash"))
+            useInstrument(machine, pad_, makeThinCrash(), 0.0f);
+        if (ImGui::Selectable("Medium Crash"))
+            useInstrument(machine, pad_, makeMediumCrash(), 0.0f);
         if (ImGui::Selectable("Tambourine"))
             useInstrument(machine, pad_, makeTambourine(), 0.0f);
         if (ImGui::Selectable("Tambourine Double"))

@@ -137,9 +137,19 @@ void SynthProgram::fillView(InstrumentView& view) noexcept {
             n.touches = toucher.body != nullptr ? toucher.body->id : 0;
             n.touching = toucher.touching();
         }
-        if ((node->type == NodeType::Head || node->type == NodeType::Bar || node->type == NodeType::Cymbal) &&
-            view.bodyCount < kMaxViewBodies)
-            static_cast<const synth::ModalBody&>(*node).fillView(view.bodies[static_cast<std::size_t>(view.bodyCount++)]);
+        // The bodies in the order they were added to the patch (the first is the main one), not the
+        // order they are calculated in: the first kMaxViewBodies of them.
+        if (node->type == NodeType::Head || node->type == NodeType::Bar || node->type == NodeType::Cymbal) {
+            int at = view.bodyCount;
+            while (at > 0 && view.bodies[static_cast<std::size_t>(at - 1)].id > node->id)
+                --at;
+            if (at < kMaxViewBodies) {
+                for (int i = std::min(view.bodyCount, kMaxViewBodies - 1); i > at; --i)
+                    view.bodies[static_cast<std::size_t>(i)] = view.bodies[static_cast<std::size_t>(i - 1)];
+                static_cast<const synth::ModalBody&>(*node).fillView(view.bodies[static_cast<std::size_t>(at)]);
+                view.bodyCount = std::min(view.bodyCount + 1, kMaxViewBodies);
+            }
+        }
         if (node->type == NodeType::Jingles && view.jingles.id == 0)
             static_cast<synth::Jingles&>(*node).fillView(view.jingles);
     }

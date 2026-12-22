@@ -26,7 +26,8 @@ int nodeOrder(NodeType type) {
     case NodeType::Rattle:
     case NodeType::Jingles: return 2;
     case NodeType::Filter:
-    case NodeType::Drive: return 3;
+    case NodeType::Drive:
+    case NodeType::Swing: return 3;
     case NodeType::Striker: return 4;
     case NodeType::MutingHand:
     case NodeType::ForceInput:
@@ -78,23 +79,37 @@ std::vector<ParameterPage> parameterPages(const SynthPatch* patch) {
     std::stable_sort(nodes.begin(), nodes.end(),
                      [](const PatchNode* a, const PatchNode* b) { return nodeOrder(a->type) < nodeOrder(b->type); });
 
-    for (const PatchNode* n : nodes) {
-        const std::size_t count = nodeInfo(n->type).params.size();
-        auto fits = [count](const ParameterPage& page) { return page.size() + count <= kParametersPerPage; };
-        ParameterPage* page = nullptr;
-        if (n->type == NodeType::Output && fits(pages[0]))
-            page = &pages[0];
-        for (std::size_t i = 2; page == nullptr && i < pages.size(); ++i) // the first page with space
-            if (fits(pages[i]))
-                page = &pages[i];
-        if (page == nullptr) {
-            if (pages.size() == kMaxParameterPages)
-                break; // no more pad buttons
-            page = &pages.emplace_back();
+    // Each node on one page: the first with room for it, else a new one. If that leaves a node
+    // out, again, trying the first page (after the pad's own settings) before a new one.
+    auto pack = [&nodes](std::vector<ParameterPage> laid, bool firstPageSooner, bool& all) {
+        all = true;
+        for (const PatchNode* n : nodes) {
+            const std::size_t count = nodeInfo(n->type).params.size();
+            auto fits = [count](const ParameterPage& page) { return page.size() + count <= kParametersPerPage; };
+            ParameterPage* page = nullptr;
+            if (n->type == NodeType::Output && fits(laid[0]))
+                page = &laid[0];
+            for (std::size_t i = 2; page == nullptr && i < laid.size(); ++i) // the first page with space
+                if (fits(laid[i]))
+                    page = &laid[i];
+            if (page == nullptr && firstPageSooner && fits(laid[0]))
+                page = &laid[0];
+            if (page == nullptr) {
+                if (laid.size() == kMaxParameterPages) {
+                    all = false; // no more pad buttons
+                    continue;
+                }
+                page = &laid.emplace_back();
+            }
+            addNode(*page, *n);
         }
-        addNode(*page, *n);
-    }
-    return pages;
+        return laid;
+    };
+    bool all = false;
+    auto laid = pack(pages, false, all);
+    if (!all)
+        laid = pack(pages, true, all);
+    return laid;
 }
 
 std::vector<PadParameter> allParameters(const SynthPatch* patch) {

@@ -358,6 +358,96 @@ private:
     float makeup_ = 1.0f;
 };
 
+// A cymbal rocking on its stand (see param::swing). It rocks two ways at once, along the stand's
+// soft and stiff directions, which lie kAxisAngle either side of the listener's. A hit pushes it
+// towards the listener, so it rocks both ways, a little out of step: the lean towards the listener
+// grows and shrinks slowly as it wobbles.
+// The sound passes through: split into lows and highs, the highs swell with the lean (a plate much
+// wider than their wavelength beams them out of its face), the lows a little.
+class SwingNode final : public Node {
+public:
+    using Node::Node;
+    void silence() noexcept override {
+        tilt_ = {};
+        speed_ = {};
+        low_ = 0.0f;
+        gainLow_ = gainHigh_ = 1.0f;
+        control[0] = 0.0f;
+    }
+    void adopt(const Node& old) noexcept override {
+        const auto& o = static_cast<const SwingNode&>(old);
+        tilt_ = o.tilt_;
+        speed_ = o.speed_;
+        low_ = o.low_;
+        gainLow_ = o.gainLow_;
+        gainHigh_ = o.gainHigh_;
+        control = o.control;
+    }
+    bool sounding() const noexcept override {
+        return std::abs(tilt_[0]) + std::abs(tilt_[1]) > kStill || std::abs(speed_[0]) + std::abs(speed_[1]) > kStill;
+    }
+
+protected:
+    void settingsChanged(const Context& c) noexcept override {
+        split_ = static_cast<float>(1.0 - std::exp(-2.0 * kPi * kSplitHz / c.sampleRate));
+    }
+    void trigger(float velocity, const Context&) noexcept override {
+        // The nearer the edge it lands, the more it turns the cymbal; a hand holding it stops that.
+        const float kick = setting(param::swing::Kick) * kRadian * velocity * setting(param::swing::Position) *
+                           (1.0f - setting(param::swing::Hold));
+        for (std::size_t a = 0; a < 2; ++a) // as fast as rocks it that far
+            speed_[a] += omega(a) * kick * kListener[a];
+    }
+    void process(const Context& c) noexcept override {
+        // Steps much shorter than a swing: the plain way is accurate enough.
+        const auto dt = static_cast<float>(c.frames / c.sampleRate);
+        const float damping = kSixtyDb / setting(param::swing::Decay) + setting(param::swing::Hold) * kHoldLoss;
+        for (std::size_t a = 0; a < 2; ++a) {
+            const float w = omega(a);
+            speed_[a] += (-w * w * tilt_[a] - 2.0f * damping * speed_[a]) * dt;
+            tilt_[a] += speed_[a] * dt;
+        }
+        const float lean = tilt_[0] * kListener[0] + tilt_[1] * kListener[1];
+        control[0] = lean / (param::swing::kShownTilt * kRadian);
+
+        const float swell = setting(param::swing::Depth) * lean / kFullSwell;
+        const float high = std::clamp(1.0f + swell, kQuietest, kLoudest);
+        const float lowGain = 1.0f + kLowShare * (high - 1.0f);
+        const float stepHigh = (high - gainHigh_) / static_cast<float>(c.frames);
+        const float stepLow = (lowGain - gainLow_) / static_cast<float>(c.frames);
+        for (std::size_t i = 0; i < static_cast<std::size_t>(c.frames); ++i) {
+            gainHigh_ += stepHigh;
+            gainLow_ += stepLow;
+            low_ += split_ * (in_[i] - low_);
+            sound[0][i] = gainLow_ * low_ + gainHigh_ * (in_[i] - low_);
+        }
+        gainHigh_ = high;
+        gainLow_ = lowGain;
+    }
+
+private:
+    static constexpr float kRadian = static_cast<float>(kPi / 180.0);
+    static constexpr float kStiffer = 1.15f;   // the stiff direction rocks this much faster
+    static constexpr float kAxisAngle = 0.61f; // radians (35 degrees) between the soft one and the listener
+    static constexpr float kHoldLoss = 25.0f;  // 1/s a firmly holding hand adds
+    static constexpr float kFullSwell = 10.0f * kRadian; // leaning this far at Depth 1: the highs twice as loud
+    static constexpr float kQuietest = 0.15f, kLoudest = 2.5f; // the highs' gain stays within these
+    static constexpr float kLowShare = 0.3f;   // the lows swell this much of what the highs do
+    static constexpr double kSplitHz = 1500.0;
+    static constexpr float kStill = 2e-4f;     // radians (or per second): it has stopped
+    static inline const std::array<float, 2> kListener{std::cos(kAxisAngle), std::sin(kAxisAngle)};
+
+    float omega(std::size_t axis) const noexcept {
+        return 2.0f * static_cast<float>(kPi) * setting(param::swing::Rate) * (axis == 0 ? 1.0f : kStiffer);
+    }
+
+    std::array<float, 2> tilt_{};  // radians, along the soft and the stiff direction
+    std::array<float, 2> speed_{}; // radians per second
+    float low_ = 0.0f;
+    float split_ = 0.2f;
+    float gainLow_ = 1.0f, gainHigh_ = 1.0f;
+};
+
 } // namespace
 
 // --- Node ---------------------------------------------------------------------------------------
@@ -802,6 +892,7 @@ std::unique_ptr<Node> makeNode(const PatchNode& n) {
     case NodeType::Noise: return std::make_unique<NoiseNode>(n);
     case NodeType::Rattle: return std::make_unique<RattleNode>(n);
     case NodeType::Jingles: return std::make_unique<Jingles>(n);
+    case NodeType::Swing: return std::make_unique<SwingNode>(n);
     case NodeType::Filter: return std::make_unique<FilterNode>(n);
     case NodeType::Drive: return std::make_unique<DriveNode>(n);
     case NodeType::Output: return std::make_unique<OutputNode>(n);

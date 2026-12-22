@@ -274,6 +274,7 @@ void InstrumentVisual::draw(Canvas& canvas, const InstrumentView& view, const To
         flash_.fill(0.0f);
         jinglePeak_ = 0.0f;
         frameTrail_.clear();
+        tiltTrail_.clear();
     }
 
     if (view.pad < 0) {
@@ -444,7 +445,9 @@ void InstrumentVisual::drawSynth(Canvas& screen, const InstrumentView& view, con
         if (const NodeView* f = view.node(view.bodies[1].id); f != nullptr && f->hears == body->id)
             front = &view.bodies[1];
     const bool tambourine = view.jingles.id != 0;
-    const Zones z = zones(view, area, tambourine || (stop != nullptr && cymbal) || front != nullptr);
+    const NodeView* swing = cymbal && stop == nullptr ? firstOfType(view, NodeType::Swing) : nullptr; // a crash
+    const BodyView* bell = cymbal && view.bodyCount > 1 && view.bodies[1].type == NodeType::Cymbal ? &view.bodies[1] : nullptr;
+    const Zones z = zones(view, area, tambourine || (stop != nullptr && cymbal) || front != nullptr || swing != nullptr);
     TransformCanvas canvas(screen, kMainZone, z.main);
     TransformCanvas sideCanvas(screen, kSideZone, z.side);
     canvas.setSmallestText(kSmallestText);
@@ -495,6 +498,8 @@ void InstrumentVisual::drawSynth(Canvas& screen, const InstrumentView& view, con
             drawHead(canvas, view, *body, layout);
         if (layout.cymbal)
             drawCymbalMarks(canvas, layout);
+        if (bell != nullptr)
+            drawBell(canvas, *bell, layout);
         for (int i = 0; i < view.nodeCount; ++i) {
             const NodeView& n = view.nodes[static_cast<std::size_t>(i)];
             if (n.type == NodeType::Rattle && layout.cymbal)
@@ -523,6 +528,8 @@ void InstrumentVisual::drawSynth(Canvas& screen, const InstrumentView& view, con
         drawHiHatSide(sideCanvas, view, *body, *stop, touch, kSideTop, kSideBottom);
     if (front != nullptr)
         drawKickSide(sideCanvas, view, *body, *front, layout, seconds, kSideTop, kSideBottom);
+    if (swing != nullptr)
+        drawCrashSide(sideCanvas, view, *body, bell, *swing, seconds, kSideTop, kSideBottom);
 }
 
 void InstrumentVisual::drawHead(Canvas& canvas, const InstrumentView& view, const BodyView& body, const Layout& layout) {
@@ -906,6 +913,167 @@ void InstrumentVisual::drawHiHatSide(Canvas& canvas, const InstrumentView& view,
             }
     if (!fingerShown && down > 0.0f) // played by the sequencer
         canvas.disc({gx, gTop + (gBottom - gTop) * down}, 5.0f, hsv(0.12f, 0.3f, 0.8f, 0.8f));
+}
+
+// How brightly a crash's bell glows, 0..1: full at kBellFull m/s, dark a little over a tenfold
+// below, so the faint tap it gets from a hit out on the bow doesn't light it. (Not from its
+// stick's settings, as for a body: the finger turns its stick into a feather away from the bell.)
+float InstrumentVisual::bellGlow(const BodyView& bell) const {
+    constexpr float kBellFull = 1.0f;
+    float energy = 0.0f;
+    for (int k = 0; k < bell.modes; ++k)
+        energy += bell.amplitude[static_cast<std::size_t>(k)] * bell.amplitude[static_cast<std::size_t>(k)];
+    const float speed = std::sqrt(energy);
+    return speed > 0.0f ? std::clamp(1.0f + std::log10(speed / kBellFull) / 1.2f, 0.0f, 1.0f) : 0.0f;
+}
+
+// A crash's bell: gold in the middle of the cymbal, as bright as it rings, with rings spreading.
+void InstrumentVisual::drawBell(Canvas& canvas, const BodyView& bell, const Layout& layout) {
+    const float glow = bellGlow(bell);
+    if (glow <= 0.0f)
+        return;
+    const float r = layout.radius * 0.17f;
+    canvas.disc(layout.centre, r, hsv(kBronzeHue, 0.7f - 0.4f * glow, 0.3f + 0.7f * glow, 0.5f + 0.5f * glow));
+    for (int i = 1; i <= 3; ++i)
+        canvas.circle(layout.centre, r * (1.0f + 0.35f * static_cast<float>(i) * glow), hsv(kBronzeHue, 0.4f, 1.0f, 0.35f * glow / static_cast<float>(i)), 2.0f);
+}
+
+// A crash from the side, between y `top` and `bottom` on the right of the screen: on its stand,
+// leaning towards you (on the left) or away as the Swing says.
+void InstrumentVisual::drawCrashSide(Canvas& canvas, const InstrumentView& view, const BodyView& body, const BodyView* bell,
+                                     const NodeView& swing, double seconds, float top, float bottom) {
+    if (bottom - top < 120.0f)
+        return;
+    if (!sideReady_) {
+        sideShapes_.assign(static_cast<std::size_t>((kSlices + 1) * synth::kMaxModes), 0.0f);
+        for (int i = 0; i <= kSlices; ++i)
+            synth::modeShapesAt(NodeType::Cymbal, 2.0f * static_cast<float>(i) / kSlices - 1.0f,
+                                &sideShapes_[static_cast<std::size_t>(i * synth::kMaxModes)]);
+        sideReady_ = true;
+    }
+    constexpr float kShown = 1.5f; // the lean is drawn this much larger than it is, to be seen
+    const float degrees = swing.control[0] * param::swing::kShownTilt;
+    tiltTrail_.emplace_back(seconds, degrees);
+    tiltTrail_.erase(std::remove_if(tiltTrail_.begin(), tiltTrail_.end(), [&](const auto& t) { return seconds - t.first > 0.4; }),
+                     tiltTrail_.end());
+
+    const float x0 = kCardX, w = kCardW, cx = x0 + w / 2.0f + 8.0f;
+    const float h = bottom - top;
+    const float half = w * 0.4f;                    // half the cymbal
+    const Vec2 pivot{cx, top + 40.0f + 0.3f * h};   // the top of the stand
+    rectangle(canvas, x0, top, w, h, {0.05f, 0.05f, 0.06f, 1.0f}, {1.0f, 1.0f, 1.0f, 0.25f}, 1.5f);
+    char label[32];
+    if (std::abs(degrees) < 0.3f)
+        std::snprintf(label, sizeof(label), "STILL");
+    else
+        std::snprintf(label, sizeof(label), "%.0f DEG %s", std::abs(degrees), degrees > 0.0f ? "TO YOU" : "AWAY");
+    canvas.text({cx, top + 16.0f}, 15.0f, {0.8f, 0.8f, 0.8f, 1.0f}, label);
+    canvas.text({x0 + 16.0f, pivot.y - 34.0f}, 11.0f, {0.6f, 0.6f, 0.6f, 1.0f}, "YOU");
+
+    // The stand: tripod legs and the rod up to the tilter.
+    const float yFoot = bottom - 16.0f;
+    const Colour steel{0.55f, 0.57f, 0.62f, 1.0f};
+    const Vec2 base{cx, yFoot - 50.0f};
+    canvas.line(base, {cx - 50.0f, yFoot}, withAlpha(steel, 0.5f), 2.0f);
+    canvas.line(base, {cx + 50.0f, yFoot}, withAlpha(steel, 0.5f), 2.0f);
+    canvas.line(pivot + Vec2{0.0f, 4.0f}, {cx, yFoot - 6.0f}, steel, 2.5f);
+
+    // The cymbal: a shallow dome with its bell, turned about the top of the stand. Leaning towards
+    // you, its near (left) edge dips.
+    auto dome = [](float u) { // 0 at the edge .. 1 at the middle
+        const float bump = u > 0.8f ? 10.0f * std::min(1.0f, (u - 0.8f) * 10.0f) : 0.0f;
+        return 6.0f * u + bump;
+    };
+    auto turned = [&](Vec2 local, float lean) { // local: from the pivot, unturned
+        return pivot + rotate(local, -lean * kShown * kPi / 180.0f);
+    };
+    // Where it was a moment ago, fading.
+    for (std::size_t t = 0; t + 1 < tiltTrail_.size(); t += 3) {
+        const float age = static_cast<float>(seconds - tiltTrail_[t].first) / 0.4f;
+        const Vec2 a = turned({-half, -dome(0.0f)}, tiltTrail_[t].second), b = turned({half, -dome(0.0f)}, tiltTrail_[t].second);
+        canvas.line(a, b, hsv(kBronzeHue, 0.5f, 0.8f, 0.25f * (1.0f - age)), 2.0f);
+    }
+    const float reference = std::max(referenceSpeed(view, body), 1e-6f);
+    Vec2 previous{};
+    Colour previousColour{};
+    for (int i = 0; i <= kSlices; ++i) {
+        const float place = 2.0f * static_cast<float>(i) / kSlices - 1.0f;
+        float speed = 0.0f;
+        for (int k = 0; k < body.modes; ++k) {
+            const auto m = static_cast<std::size_t>(k);
+            speed += direction_[m] * body.amplitude[m] / reference * std::cos(phase_[m]) *
+                     sideShapes_[static_cast<std::size_t>(i * synth::kMaxModes + k)];
+        }
+        const float u = 1.0f - std::abs(place);
+        const float bend = std::clamp(speed / kFullBrightness, -1.0f, 1.0f) * 7.0f;
+        const Vec2 p = turned({place * half, -dome(u) + bend}, degrees);
+        Colour c = fieldColour(speed);
+        c = {std::max(c.r, 0.45f), std::max(c.g, 0.33f), std::max(c.b, 0.12f), 1.0f}; // bronze where it is still
+        if (i > 0)
+            canvas.line(previous, p, previousColour, 4.0f);
+        previous = p;
+        previousColour = c;
+    }
+    // The bell glowing as it rings.
+    if (bell != nullptr) {
+        const float glow = bellGlow(*bell);
+        if (glow > 0.0f)
+            canvas.disc(turned({0.0f, -dome(1.0f)}, degrees), 5.0f + 7.0f * glow, hsv(kBronzeHue, 0.5f, 1.0f, 0.4f + 0.6f * glow));
+    }
+
+    // The sound beaming out of its face towards you: stronger the louder, and the more it faces you.
+    const float loud = brightness(swing.level, 0.3f);
+    const float facing = std::clamp(0.5f + degrees / 20.0f, 0.0f, 1.0f);
+    if (loud > 0.0f) {
+        const Vec2 face = turned({-0.5f * half, -dome(0.5f) - 6.0f}, degrees);
+        const Vec2 out = rotate(Vec2{-0.45f, -1.0f}, -degrees * kShown * kPi / 180.0f);
+        for (int i = 1; i <= 3; ++i) {
+            const float r = 14.0f * static_cast<float>(i);
+            const Vec2 c = face + out * r;
+            const Vec2 across = perpendicular(out) * (6.0f + 5.0f * static_cast<float>(i));
+            canvas.line(c - across, c + across, hsv(0.55f, 0.3f, 1.0f, loud * (0.25f + 0.75f * facing) / static_cast<float>(i)), 2.0f);
+        }
+    }
+
+    // The stick, where the strip says, coming down on the near half; then lifting away.
+    for (const Strike& s : strikes_) {
+        const NodeView* n = view.node(s.striker);
+        if (n == nullptr || n->touches != body.id)
+            continue;
+        const float t = static_cast<float>(seconds - s.at);
+        if (t > 0.35f)
+            continue;
+        NodeView striker;
+        striker.type = NodeType::Striker;
+        striker.params = s.params;
+        const float place = std::clamp(placeOf(view, settingValue(striker, param::striker::Position)), 0.0f, 1.0f);
+        const Vec2 tip = turned({-place * half, -dome(1.0f - place) - 3.0f}, degrees);
+        const float lift = t < 0.05f ? 0.0f : (t - 0.05f) * 90.0f;
+        const Vec2 end = tip + Vec2{-0.5f, -1.0f} * (lift + 2.0f);
+        canvas.line(end, end + Vec2{-0.55f, -1.0f} * 70.0f, hsv(0.08f, 0.5f, 0.75f, 1.0f - t / 0.35f), 5.0f);
+        if (t < 0.12f)
+            canvas.circle(tip, 6.0f + 60.0f * t, hsv(kBronzeHue, 0.2f, 1.0f, (1.0f - t / 0.12f) * s.velocity), 2.0f);
+    }
+    // The hand on it while the pad is pressed: on the bow when light, grabbing the edge when hard.
+    for (int i = 0; i < view.nodeCount; ++i) {
+        const NodeView& hand = view.nodes[static_cast<std::size_t>(i)];
+        if (hand.type != NodeType::MutingHand || hand.touches != body.id)
+            continue;
+        const float amount = settingValue(hand, param::hand::Amount);
+        if (amount <= 0.01f)
+            continue;
+        const float place = std::clamp(settingValue(hand, param::hand::Position), 0.0f, 1.0f);
+        const Vec2 at = turned({-place * half, -dome(1.0f - place)}, degrees); // the near half, where it is struck
+        canvas.disc(at, 6.0f + 10.0f * amount, withAlpha(kChokeColour, 0.35f + 0.5f * amount));
+        if (place > 0.9f) // fingers under the edge too
+            canvas.disc(at + Vec2{-4.0f, 8.0f}, 4.0f + 6.0f * amount, withAlpha(kChokeColour, 0.3f + 0.4f * amount));
+    }
+
+    // How far it leans: a needle on a scale, -kShownTilt .. kShownTilt.
+    const float gy = yFoot - 4.0f, gx = x0 + 22.0f;
+    canvas.line({gx - 12.0f, gy}, {gx + 12.0f, gy}, {1.0f, 1.0f, 1.0f, 0.25f}, 1.5f);
+    const float a = std::clamp(swing.control[0], -1.0f, 1.0f) * 1.2f;
+    canvas.line({gx, gy}, Vec2{gx, gy} + Vec2{-std::sin(a), -std::cos(a)} * 22.0f, hsv(kBronzeHue, 0.5f, 1.0f, 0.9f), 2.0f);
 }
 
 // A two-headed drum (a kick) from the side, between y `top` and `bottom` on the right of the screen:
@@ -1361,6 +1529,9 @@ void InstrumentVisual::drawPressure(Canvas& canvas, const InstrumentView& view, 
 
 void InstrumentVisual::drawStrikes(Canvas& canvas, const InstrumentView& view, const Layout& layout, double seconds) {
     for (const Strike& s : strikes_) {
+        if (view.bodyCount > 0) // a stick on another body (a crash's bell) is not where its Position says
+            if (const NodeView* n = view.node(s.striker); n != nullptr && n->touches != 0 && n->touches != view.bodies[0].id)
+                continue;
         const float t = static_cast<float>(seconds - s.at);
         NodeView n;
         n.type = NodeType::Striker;
