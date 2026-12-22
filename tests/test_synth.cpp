@@ -420,22 +420,23 @@ TEST_CASE("Cymbal: a dense, inharmonic set of modes, the edge moving most") {
     // Plays from about the pitch to 30 times it.
     Player player(makeHiHat());
     player.params.controls.position = 0.8f;
+    player.params.controls.pedalLift = 1.0f; // open
     const Signal s = player.hit(0.8f, 0.5);
     MESSAGE("open hi-hat brightness ", brightness(s), " Hz");
     CHECK(brightness(s) > 3000.0);
 }
 
 TEST_CASE("Hi-hat: open rings, closed is a short tick, and half open sizzles") {
-    auto play = [](float pedal, bool withSizzle = true) {
+    auto play = [](float lift, bool withSizzle = true) { // how far the foot is lifted
         SynthPatch patch = makeHiHat();
         if (!withSizzle)
             patch = without(patch, patch.findType(NodeType::Stop)->id);
         Player player(patch);
         player.params.controls.position = 0.7f;
-        player.params.controls.pedal = pedal;
+        player.params.controls.pedalLift = lift;
         return player.hit(0.8f, 1.0);
     };
-    const Signal open = play(0.0f), half = play(0.3f), closed = play(1.0f);
+    const Signal open = play(1.0f), half = play(0.7f), closed = play(0.0f); // closed: the foot resting
     MESSAGE("hi-hat peak open ", peak(open), ", half ", peak(half), ", closed ", peak(closed));
     MESSAGE("hi-hat 0.15-0.4 s: open ", rms(open, 0.15, 0.4), ", half ", rms(half, 0.15, 0.4), ", closed ",
             rms(closed, 0.15, 0.4));
@@ -445,7 +446,7 @@ TEST_CASE("Hi-hat: open rings, closed is a short tick, and half open sizzles") {
     CHECK(rms(closed, 0.0, 0.05) > 0.1 * rms(open, 0.0, 0.05)); // still a clear tick
     CHECK(peak(closed) > 0.1f);
     // Half open, the cymbals beat against each other: that is most of what is heard early on.
-    const Signal quiet = play(0.3f, false);
+    const Signal quiet = play(0.7f, false);
     MESSAGE("half open 0-0.1 s with the clash ", rms(half, 0.0, 0.1), ", without ", rms(quiet, 0.0, 0.1),
             "; brightness ", brightness(half), " vs open ", brightness(open));
     CHECK(rms(half, 0.0, 0.1) > 1.3 * rms(quiet, 0.0, 0.1));
@@ -455,13 +456,14 @@ TEST_CASE("Hi-hat: open rings, closed is a short tick, and half open sizzles") {
 TEST_CASE("Hi-hat: closed falls silent, in every variant") {
     // Pressed together, the cymbal is held bent: that is not ringing, and must not keep making noise.
     for (const SynthPatch& patch : {makeHiHat()})
-        for (float pedal : {0.7f, 1.0f}) {
+        for (float pedal : {0.3f, 0.0f}) { // lifted a little, and resting
             Player open(patch);
             open.params.controls.position = 0.7f;
+            open.params.controls.pedalLift = 1.0f;
             const Signal ringing = open.hit(0.8f, 1.0);
             Player player(patch);
             player.params.controls.position = 0.7f;
-            player.params.controls.pedal = pedal;
+            player.params.controls.pedalLift = pedal;
             const Signal closed = player.hit(0.8f, 2.0);
             INFO(patch.name, " pedal ", pedal, ": 1.5-2 s ", rms(closed, 1.5, 2.0), ", open 0.15-0.4 s ",
                  rms(ringing, 0.15, 0.4));
@@ -471,15 +473,16 @@ TEST_CASE("Hi-hat: closed falls silent, in every variant") {
 }
 
 TEST_CASE("Hi-hat: the pedal claps the cymbals together, louder the quicker") {
-    auto press = [](double seconds) { // from open to closed
+    auto press = [](double seconds) { // from open to closed, the finger pushing the foot down
         Player player(makeHiHat());
         Signal s;
+        player.params.controls.pedalLift = 1.0f;
         player.program->wake();
         player.render(s, static_cast<int>(0.05 * kRate)); // open
         s.clear();
         const int steps = std::max(1, static_cast<int>(seconds * 1000.0));
         for (int i = 1; i <= steps; ++i) {
-            player.params.controls.pedal = static_cast<float>(i) / static_cast<float>(steps);
+            player.params.controls.pedalLift = std::max(0.001f, 1.0f - static_cast<float>(i) / static_cast<float>(steps));
             player.program->wake();
             player.render(s, static_cast<int>(kRate / 1000.0));
         }
@@ -495,14 +498,89 @@ TEST_CASE("Hi-hat: the pedal claps the cymbals together, louder the quicker") {
     Signal s;
     player.program->wake();
     player.render(s, static_cast<int>(0.05 * kRate));
-    player.params.controls.pedal = 1.0f;
-    player.render(s, static_cast<int>(0.5 * kRate));
+    player.render(s, static_cast<int>(0.5 * kRate)); // the foot resting: closed
     s.clear();
-    player.params.controls.pedal = 0.0f;
+    player.params.controls.pedalLift = 1.0f;
     player.program->wake();
     player.render(s, static_cast<int>(0.2 * kRate));
     MESSAGE("opening peak ", peak(s));
     CHECK(peak(s) < 0.3f * peak(stomp));
+}
+
+TEST_CASE("Hi-hat: the foot rests on the pedal; let go, it drops back and the cymbals close with a chick") {
+    auto footDown = [](SynthProgram& program) {
+        InstrumentView view;
+        program.fillView(view);
+        for (int i = 0; i < view.nodeCount; ++i)
+            if (view.nodes[static_cast<std::size_t>(i)].type == NodeType::Pedal)
+                return view.nodes[static_cast<std::size_t>(i)].control[0];
+        FAIL("no Pedal node");
+        return 0.0f;
+    };
+    Player player(makeHiHat());
+    Signal s;
+    player.program->wake();
+    player.render(s, 480);
+    CHECK(footDown(*player.program) == 1.0f); // no finger: the foot resting, the hat closed
+    player.params.controls.pedalLift = 1.0f;  // a finger lifts it all the way
+    player.program->wake();
+    player.render(s, static_cast<int>(0.3 * kRate));
+    CHECK(footDown(*player.program) == 0.0f);
+    s.clear();
+    player.params.controls.pedalLift = 0.0f; // let go
+    player.program->wake();
+    // It falls under its own weight, faster and faster: a quarter of the way in half its Drop
+    // (0.12 s), all the way in the Drop.
+    std::vector<float> down;
+    for (int ms = 0; ms < 300; ++ms) {
+        player.render(s, static_cast<int>(kRate / 1000.0));
+        down.push_back(footDown(*player.program));
+    }
+    MESSAGE("the foot falling: 30 ms ", down[29], ", 60 ms ", down[59], ", 90 ms ", down[89], ", 120 ms ", down[119]);
+    CHECK(down[59] == doctest::Approx(0.25).epsilon(0.1));
+    CHECK(down[59] - down[29] < down[89] - down[59]); // gathering speed
+    CHECK(down[125] == 1.0f);
+    // The cymbals meet partway down, the foot falling fast, and carried by their weight press on
+    // into each other: a chick, not at once.
+    std::size_t loudest = 0;
+    for (std::size_t i = 0; i < s.size(); ++i)
+        if (std::abs(s[i]) > std::abs(s[loudest]))
+            loudest = i;
+    MESSAGE("the chick: peak ", peak(s), " at ", 1000.0 * static_cast<double>(loudest) / kRate, " ms");
+    CHECK(peak(s) > 0.03f);
+    CHECK(static_cast<double>(loudest) / kRate > 0.07);
+    // Lifted less, it falls less far and closes softer.
+    auto letGo = [](float lift) {
+        Player p(makeHiHat());
+        Signal out;
+        p.params.controls.pedalLift = lift;
+        p.program->wake();
+        p.render(out, static_cast<int>(0.3 * kRate));
+        out.clear();
+        p.params.controls.pedalLift = 0.0f;
+        p.program->wake();
+        p.render(out, static_cast<int>(0.3 * kRate));
+        return peak(out);
+    };
+    MESSAGE("let go from all the way up ", letGo(1.0f), ", 0.9 ", letGo(0.9f), ", 0.8 ", letGo(0.8f));
+    CHECK(letGo(0.8f) < letGo(0.9f));
+    CHECK(letGo(0.9f) < letGo(1.0f));
+}
+
+TEST_CASE("Hi-hat: closed, the foot resting, it goes quiet and wakes without a chick") {
+    Player slept(makeHiHat());
+    slept.params.controls.position = 0.7f;
+    Signal s;
+    slept.hit(0.8f, 1.0);
+    CHECK_FALSE(slept.program->active()); // the closed hat let the pad sleep
+    const Signal again = slept.hit(0.8f, 0.3);
+    Player fresh(makeHiHat());
+    fresh.params.controls.position = 0.7f;
+    const Signal first = fresh.hit(0.8f, 0.3);
+    MESSAGE("closed hit after sleeping: peak ", peak(again), ", 0-0.1 s ", rms(again, 0.0, 0.1), "; the first: peak ",
+            peak(first), ", ", rms(first, 0.0, 0.1));
+    CHECK(peak(again) < 1.2f * peak(first));
+    CHECK(rms(again, 0.0, 0.1) == doctest::Approx(rms(first, 0.0, 0.1)).epsilon(0.2));
 }
 
 // The strongest frequency between lo and hi Hz, from `from` to `to` seconds.
@@ -836,6 +914,7 @@ TEST_CASE("Hi-hat and crashes: the cymbal's tone has an Output of its own; turne
             p.set(main, param::output::Level, washLevel);
             Player player(p);
             player.params.controls.position = 0.9f;
+            player.params.controls.pedalLift = 1.0f; // the hi-hat open
             return player.hit(0.8f, 2.5);
         };
         const float level = patch.get(main, param::output::Level), toneLevel = patch.get(tone, param::output::Level);
@@ -968,6 +1047,7 @@ TEST_CASE("Preset loudness") {
         for (float position : {0.1f, 0.3f, 0.5f}) {
             Player player(patch);
             player.params.controls.position = position;
+            player.params.controls.pedalLift = 1.0f; // the hi-hat open (closed it is quieter, as a real one)
             const float p = peak(player.hit(1.0f, 1.0));
             INFO(patch.name, " at ", position, ": ", p);
             CHECK(p > 0.3f);
@@ -1036,9 +1116,9 @@ TEST_CASE("Links: a circle is allowed only through a Control link, which is read
 }
 
 namespace {
-// The hi-hat hit with the pedal down `pedal`, the bottom cymbal's Cup and the top one's Clash as
+// The hi-hat hit with the foot lifted `lift`, the bottom cymbal's Cup and the top one's Clash as
 // given. `heard`: 0 everything, 1 only the cymbal's Tone, 2 all but the Tone.
-Signal hiHatHit(float pedal, float cup, bool clash, double seconds, float position, int heard = 0) {
+Signal hiHatHit(float lift, float cup, bool clash, double seconds, float position, int heard = 0) {
     SynthPatch patch = makeHiHat();
     patch.set(patch.findType(NodeType::Stop)->id, param::stop::Cup, cup);
     patch.set(patch.findType(NodeType::Swing)->id, param::swing::Clash, clash ? 1.0f : 0.0f);
@@ -1052,14 +1132,14 @@ Signal hiHatHit(float pedal, float cup, bool clash, double seconds, float positi
             }
     Player player(patch);
     player.params.controls.position = position;
-    player.params.controls.pedal = pedal;
+    player.params.controls.pedalLift = lift;
     return player.hit(0.8f, seconds);
 }
 } // namespace
 
 TEST_CASE("Hi-hat: the air cupped between the cymbals, as they close, makes it darker, shorter and boxier") {
     // Nearly closed, the cymbal rocking freely, with and without the Cup.
-    const float pedal = 0.16f;
+    const float pedal = 0.82f; // 0.65 mm apart
     const Signal plain = hiHatHit(pedal, 0.0f, false, 0.5, 0.7f), cupped = hiHatHit(pedal, 1.0f, false, 0.5, 0.7f);
     MESSAGE("nearly closed: brightness ", brightness(plain), " -> cupped ", brightness(cupped));
     CHECK(brightness(cupped) < 0.9 * brightness(plain));
@@ -1077,41 +1157,57 @@ TEST_CASE("Hi-hat: the air cupped between the cymbals, as they close, makes it d
     CHECK(change(1176.0) > change(1600.0) + 0.5);
 
     // Wide open there is hardly any air between them to cup.
-    const Signal open = hiHatHit(0.0f, 0.0f, false, 0.5, 0.7f), openCupped = hiHatHit(0.0f, 1.0f, false, 0.5, 0.7f);
+    const Signal open = hiHatHit(1.0f, 0.0f, false, 0.5, 0.7f), openCupped = hiHatHit(1.0f, 1.0f, false, 0.5, 0.7f);
     const double louder = 20.0 * std::log10(rms(openCupped, 0.0, 0.5) / rms(open, 0.0, 0.5));
     MESSAGE("open: ", louder, " dB, brightness ", brightness(open), " -> ", brightness(openCupped));
     CHECK(std::abs(louder) < 1.0);
     CHECK(brightness(openCupped) > 0.95 * brightness(open));
-    const Signal openTail = hiHatHit(0.0f, 0.0f, false, 1.5, 0.7f, 2), openCuppedTail = hiHatHit(0.0f, 1.0f, false, 1.5, 0.7f, 2);
+    const Signal openTail = hiHatHit(1.0f, 0.0f, false, 1.5, 0.7f, 2), openCuppedTail = hiHatHit(1.0f, 1.0f, false, 1.5, 0.7f, 2);
     CHECK(rms(openCuppedTail, 1.0, 1.5) > 0.9 * rms(openTail, 1.0, 1.5)); // nor does it ring shorter
 }
 
 TEST_CASE("Hi-hat: a hit rocks the top cymbal, held when closed; half open its rim clashes on the bottom one") {
-    auto lean = [](float pedal, float position, bool clash = true) {
+    auto lean = [](float lift, float position, bool clash = true) {
         SynthPatch patch = makeHiHat();
         patch.set(patch.findType(NodeType::Swing)->id, param::swing::Clash, clash ? 1.0f : 0.0f);
         Player player(patch);
         player.params.controls.position = position;
-        player.params.controls.pedal = pedal;
+        player.params.controls.pedalLift = lift;
         Signal s;
         player.render(s, 480);
         player.program->strike(1.0f);
         return furthestLean(player, 1.0) * param::swing::kShownTilt;
     };
-    const float edge = lean(0.0f, 1.0f, false), bell = lean(0.0f, 0.1f, false), closed = lean(1.0f, 1.0f, false);
-    const float halfOpen = lean(0.16f, 1.0f), halfOpenFree = lean(0.16f, 1.0f, false);
+    const float edge = lean(1.0f, 1.0f, false), bell = lean(1.0f, 0.1f, false), closed = lean(0.0f, 1.0f, false);
+    const float halfOpen = lean(0.82f, 1.0f), halfOpenFree = lean(0.82f, 1.0f, false);
     MESSAGE("top cymbal leans ", edge, " degrees hit at the edge, ", bell, " near the bell, ", closed, " closed; half open ",
             halfOpen, " (rocking freely ", halfOpenFree, ")");
-    CHECK(edge > 1.0f);
-    CHECK(edge < 5.0f); // on a clutch: much less than a crash
+    // Held between the clutch's felts: under a degree, much less than a crash.
+    CHECK(edge > 0.3f);
+    CHECK(edge < 1.0f);
     CHECK(bell < 0.5f * edge);
     CHECK(closed < 0.01f); // held
-    // Half open, its rim can't dip further than the gap (0.73 mm at 17.8 cm: 0.24 degrees).
-    CHECK(halfOpen < 0.3f);
-    CHECK(halfOpenFree > 3.0f * halfOpen);
+    // The preset rocks freely: its rim never comes down on the bottom cymbal.
+    const SynthPatch preset = makeHiHat();
+    CHECK(preset.get(preset.findType(NodeType::Swing)->id, param::swing::Clash) == 0.0f);
+    // With Clash on, half open its rim can't dip further than the gap (0.65 mm at 17.8 cm: 0.21
+    // degrees).
+    CHECK(halfOpen < 0.25f);
+    CHECK(halfOpenFree > 1.5f * halfOpen);
+    // And it is soon still: the felts stop it.
+    {
+        Player player(makeHiHat());
+        player.params.controls.position = 1.0f;
+        player.params.controls.pedalLift = 1.0f;
+        Signal s;
+        player.render(s, 480);
+        player.program->strike(1.0f);
+        furthestLean(player, 1.0);
+        CHECK(furthestLean(player, 0.2) * param::swing::kShownTilt < 0.01f * edge);
+    }
 
     // Coming down on the bottom cymbal, its rim clashes: heard over the first rocks.
-    const Signal clashing = hiHatHit(0.16f, 0.5f, true, 0.3, 1.0f), free = hiHatHit(0.16f, 0.5f, false, 0.3, 1.0f);
+    const Signal clashing = hiHatHit(0.82f, 0.5f, true, 0.3, 1.0f), free = hiHatHit(0.82f, 0.5f, false, 0.3, 1.0f);
     MESSAGE("half open, 0-0.2 s: clashing ", rms(clashing, 0.0, 0.2), ", rocking freely ", rms(free, 0.0, 0.2));
     CHECK(rms(clashing, 0.0, 0.2) > 1.1 * rms(free, 0.0, 0.2));
 }

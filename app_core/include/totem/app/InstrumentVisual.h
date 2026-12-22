@@ -44,8 +44,8 @@ struct TouchPadState;
 //                  faces you; and how far it leans.
 //   Stop (hi-hat)  the bottom cymbal shows beside the top one, as far out as the cymbals are apart;
 //                  pressed together, the rim glows lavender; clashing, the rim sparkles. On the
-//                  right, the hi-hat from the side: the gap opening and closing, the pedal and the
-//                  finger on it, and a gauge of the pedal part of the strip.
+//                  right, the hi-hat from the side: the gap opening and closing, the pedal with the
+//                  foot resting on it and the finger lifting it, and a gauge of the pedal part of the strip.
 //   Two heads      (a kick: the second Head hears the first) on the right, the drum from the side:
 //                  the pedal swinging the beater into the batter head where the strip says and
 //                  back, held against it while buried; both heads bending as they vibrate (the

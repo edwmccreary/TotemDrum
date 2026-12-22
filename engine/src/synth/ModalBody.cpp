@@ -84,14 +84,24 @@ void ModalBody::addToucher(Toucher* t) {
 }
 
 void ModalBody::silence() noexcept {
-    re_.fill(0.0f);
-    im_.fill(0.0f);
     bend_ = 0.0f;
     wander_.fill(0.0f);
+    cupped_ = {};
+    // Pressed (a closed hi-hat, the foot resting on the pedal), it is still held bent: it stops
+    // ringing, and keeps that shape, so the press doesn't hit it when it wakes.
+    const bool pressed = std::any_of(contacts_.begin(), contacts_.end(), [](const Contact& c) { return c.toucher->pressing(); });
+    if (pressed) {
+        re_ = heldRe_;
+        im_ = heldIm_;
+        return; // where it rests and its sound's steady offset stay as they are
+    }
+    re_.fill(0.0f);
+    im_.fill(0.0f);
     restRe_.fill(0.0f);
     restIm_.fill(0.0f);
+    heldRe_.fill(0.0f);
+    heldIm_.fill(0.0f);
     steadyIn_ = steadyOut_ = {};
-    cupped_ = {};
     for (Contact& c : contacts_) {
         c.followSamples = c.moveSamples = 0;
         c.shadowRe.fill(0.0f);
@@ -107,6 +117,8 @@ void ModalBody::adopt(const Node& node) noexcept {
     wander_ = old.wander_;
     restRe_ = old.restRe_;
     restIm_ = old.restIm_;
+    heldRe_ = old.heldRe_;
+    heldIm_ = old.heldIm_;
     steadyIn_ = old.steadyIn_;
     steadyOut_ = old.steadyOut_;
     cupMix_ = old.cupMix_;
@@ -120,11 +132,28 @@ void ModalBody::adopt(const Node& node) noexcept {
             }
 }
 
+// Only ringing counts: a body that can be pressed (a hi-hat's cymbal, closed with the foot resting
+// on the pedal) is held bent, and still, so the pad can go quiet. It is measured from where it is
+// held (see followHeld).
 bool ModalBody::sounding() const noexcept {
     float energy = 0.0f;
-    for (int k = 0; k < modes_; ++k)
-        energy += re_[at(k)] * re_[at(k)] + im_[at(k)] * im_[at(k)];
+    for (int k = 0; k < modes_; ++k) {
+        const float re = re_[at(k)] - heldRe_[at(k)];
+        const float im = im_[at(k)] - heldIm_[at(k)];
+        energy += re * re + im * im;
+    }
     return energy > kSilentEnergy;
+}
+
+// Where a body that can be pressed is held, followed slowly, from block to block: ringing, it
+// turns too far between blocks to be followed. (Not followRest's place: that is taken before the
+// press of each sample.)
+void ModalBody::followHeld(const Context& ctx) noexcept {
+    const float follow = std::min(1.0f, restFollow_ * static_cast<float>(ctx.frames));
+    for (int k = 0; k < modes_; ++k) {
+        heldRe_[at(k)] += follow * (re_[at(k)] - heldRe_[at(k)]);
+        heldIm_[at(k)] += follow * (im_[at(k)] - heldIm_[at(k)]);
+    }
 }
 
 void ModalBody::fillView(BodyView& view) const noexcept {
@@ -434,6 +463,8 @@ void ModalBody::process(const Context& ctx) noexcept {
         silence();
     if (cup_ > 0.0f || cupMix_ > 0.0f)
         cupSound(ctx);
+    if (pressed_)
+        followHeld(ctx);
     bool holding = pressed_;
     for (const Contact& c : contacts_)
         holding = holding || c.toucher->holds();

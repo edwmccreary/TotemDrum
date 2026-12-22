@@ -113,9 +113,9 @@ void PercussionSynth::setValue(int pad, ChannelKind kind, int control, float val
         break;
     case kPedalControl: {
         Pad& p = pads_[index(pad)];
-        const float before = currentControls(p).pedal;
-        c.pedal = value;
-        if (p.program != nullptr && currentControls(p).pedal != before)
+        const float before = currentControls(p).pedalLift;
+        c.pedalLift = value;
+        if (p.program != nullptr && currentControls(p).pedalLift != before)
             p.program->wake(); // the cymbals may clap together
         break;
     }
@@ -131,7 +131,7 @@ PadControls PercussionSynth::currentControls(const Pad& p) noexcept {
     c.side = live.side;
     c.handAmount = live.handAmount;
     c.handPosition = live.handPosition;
-    c.pedal = live.pedal;
+    c.pedalLift = live.pedalLift;
     c.scrape = live.scrape;
     c.scrapePosition = live.scrapePosition;
     if (p.followSequencer) {
@@ -139,7 +139,7 @@ PadControls PercussionSynth::currentControls(const Pad& p) noexcept {
             c.scrape = played.scrape;
             c.scrapePosition = played.scrapePosition;
         }
-        c.pedal = std::max(c.pedal, played.pedal);
+        c.pedalLift = std::max(c.pedalLift, played.pedalLift);
         c.pressure = std::max(c.pressure, played.pressure);
         if (std::abs(played.side) > std::abs(c.side))
             c.side = played.side;

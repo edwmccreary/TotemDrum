@@ -232,8 +232,8 @@ TEST_CASE("Hi-hat: the view tells how far apart the cymbals are, and the screen 
     program->watch(true);
     SynthProgram::RenderParams params;
     std::vector<float> l(800), r(800);
-    auto stopView = [&](float pedal) {
-        params.controls.pedal = pedal;
+    auto stopView = [&](float lift) {
+        params.controls.pedalLift = lift;
         program->wake();
         for (int i = 0; i < 10; ++i)
             program->render(params, l.data(), r.data(), 800);
@@ -245,16 +245,16 @@ TEST_CASE("Hi-hat: the view tells how far apart the cymbals are, and the screen 
         FAIL("no Stop in the view");
         return std::pair{view, NodeView{}};
     };
-    const auto [openView, open] = stopView(0.0f);
-    CHECK(open.control[0] == doctest::Approx(3.0f)); // mm: wide open
+    const auto [openView, open] = stopView(1.0f);
+    CHECK(open.control[0] == doctest::Approx(12.0f)); // mm: wide open
     CHECK(open.control[1] == 0.0f);
     CHECK(openView.bodyCount == 1);
     CHECK(openView.bodies[0].type == NodeType::Cymbal);
     CHECK(open.touches == openView.bodies[0].id);
-    const auto [halfView, half] = stopView(0.3f);
+    const auto [halfView, half] = stopView(0.7f);
     CHECK(half.control[0] > 0.0f);
     CHECK(half.control[0] < 0.25f);
-    const auto [closedView, closed] = stopView(1.0f);
+    const auto [closedView, closed] = stopView(0.0f); // the foot let go: it drops back
     CHECK(closed.control[0] < 0.0f); // pressed together
     CHECK(closed.control[1] > 0.5f);
 
@@ -281,7 +281,7 @@ TEST_CASE("Main screen draws every instrument, a sample pad and no pad at all") 
         SynthProgram::RenderParams params;
         params.controls.handAmount = 0.5f;
         params.controls.pressure = 0.5f;
-        params.controls.pedal = 0.3f; // a hi-hat half open
+        params.controls.pedalLift = 0.7f; // a hi-hat half open
         params.controls.side = 0.6f;  // a tambourine moved
         std::vector<float> l(800), r(800);
         app::InstrumentVisual visual;

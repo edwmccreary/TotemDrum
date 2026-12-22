@@ -481,36 +481,39 @@ TEST_CASE("Drum machine: a hi-hat's pedal is the lowest third of its strip") {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         machine.update();
     };
-    strip({0.1f}); // on the pedal: down 70% of the way
+    strip({0.1f}); // on the pedal: the foot lifted 30% of the way
     wait();
-    CHECK(pad.pedal == doctest::Approx(0.7));
+    CHECK(pad.pedalLift == doctest::Approx(0.3));
     CHECK(pad.handAmount == 0.0f); // not a hand muting the cymbal
     strip({0.1f, 0.8f}); // the stick above it: the rest of the strip is the whole cymbal
     strike();
     CHECK(pad.strikePosition == doctest::Approx(0.7));
-    CHECK(pad.pedal == doctest::Approx(0.7));
-    strip({0.8f}); // the foot lifts
-    CHECK(pad.pedal == 0.0f);
+    CHECK(pad.pedalLift == doctest::Approx(0.3));
+    strip({0.0f, 0.8f}); // at the very bottom of the pedal: lifting it hardly at all, but not let go
+    CHECK(pad.pedalLift > 0.0f);
+    CHECK(pad.pedalLift < 0.01f);
+    strip({0.8f}); // let go of the pedal: the foot drops back
+    CHECK(pad.pedalLift == 0.0f);
     strip({});
     surface.inject({hal::ControlType::PadRelease, 2, 0.0f});
     machine.update();
 
     strip({0.2f}); // a strike landing on the pedal works the pedal and plays nothing else
     strike();
-    CHECK(pad.pedal == doctest::Approx(0.4));
+    CHECK(pad.pedalLift == doctest::Approx(0.6));
     CHECK(pad.strikePosition == doctest::Approx(0.7));
     strip({0.2f, 0.5f}); // a finger resting above the pedal mutes the cymbal
     wait();
     CHECK(pad.handAmount > 0.3f);
     CHECK(pad.handPosition == doctest::Approx(0.25));
     strip({});
-    CHECK(pad.pedal == 0.0f);
+    CHECK(pad.pedalLift == 0.0f);
 
     machine.clearPadPatch(2); // a drum again: the whole strip
     CHECK(machine.pedalZone(2) == 0.0f);
     strip({0.1f});
     wait();
-    CHECK(pad.pedal == 0.0f);
+    CHECK(pad.pedalLift == 0.0f);
     CHECK(pad.handPosition == doctest::Approx(0.1));
 }
 

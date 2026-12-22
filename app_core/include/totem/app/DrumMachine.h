@@ -58,7 +58,7 @@ struct TouchPadState {
     float strikeSize = 0.0f;
     float handPosition = 0.0f;   // the resting fingers...
     float handAmount = 0.0f;     // ...and how firmly they lie there, 0 = none
-    float pedal = 0.0f;          // a finger on the pedal part of the strip: 0 = none .. 1 = at the bottom
+    float pedalLift = 0.0f;      // a finger on the pedal part of the strip lifting the foot: 0 = none .. 1 = at the top
     float scrape = 0.0f;         // a finger dragged along the strip: how much it scrapes, 0 = none
     float scrapePosition = 0.0f; // where, 0 = not sent yet
     std::chrono::steady_clock::time_point struckAt{};
@@ -110,7 +110,8 @@ public:
     // notes stay. Edits can be heard at once, also while the instrument rings.
     const SynthPatch* padPatch(int pad) const; // nullptr = the pad plays its sample
     // The share of the strip, from the bottom, that is a pedal (an instrument with a Pedal node), 0 = none.
-    // A finger there works the pedal; the rest of the strip plays the instrument as if it were all of it.
+    // The foot rests on the pedal, holding it down; a finger there lifts it (the higher, the further), and
+    // let go, it drops back. The rest of the strip plays the instrument as if it were all of it.
     float pedalZone(int pad) const;
     // An instrument that side motion shakes (a tambourine: one with Jingles). Its touch pad sends
     // all of its side motion, struck or not, and also while the spring brings it back.

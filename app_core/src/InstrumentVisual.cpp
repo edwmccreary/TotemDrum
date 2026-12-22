@@ -901,13 +901,16 @@ void InstrumentVisual::drawHiHatSide(Canvas& canvas, const InstrumentView& view,
         }
     }
 
-    // The pedal: down as far as the finger is down the pedal part of the strip.
+    // The pedal, with the foot resting on it: lifted as far as the finger is up the pedal part of
+    // the strip, and falling back when let go.
     const NodeView* pedalNode = firstOfType(view, NodeType::Pedal);
     const float down = pedalNode != nullptr ? std::clamp(pedalNode->control[0], 0.0f, 1.0f) : 0.0f;
     const Vec2 heel{cx - 62.0f, yFoot}, toe{cx + 58.0f, yFoot - 30.0f * (1.0f - down)};
     canvas.line(heel, toe, {0.75f, 0.75f, 0.8f, 1.0f}, 6.0f);
     canvas.line({cx, yFoot - 6.0f}, toe, withAlpha(steel, 0.6f), 1.5f); // the chain
     canvas.disc(heel, 4.0f, steel);
+    if (pedalNode != nullptr) // the foot, from the heel to the ball on the toe end
+        canvas.line(heel + Vec2{8.0f, -7.0f}, toe + Vec2{-14.0f, -7.0f}, hsv(0.08f, 0.3f, 0.55f, 0.9f), 8.0f);
 
     // The pedal part of the strip: a gauge with the point where the cymbals meet.
     const float zone = pedalNode != nullptr ? settingValue(*pedalNode, param::pedal::Zone) : 1.0f / 3.0f;
@@ -921,10 +924,10 @@ void InstrumentVisual::drawHiHatSide(Canvas& canvas, const InstrumentView& view,
             if (finger.down && finger.position < zone) {
                 const float y = gTop + (gBottom - gTop) * (1.0f - finger.position / zone);
                 canvas.disc({gx, y}, 6.0f, hsv(0.12f, 0.55f, 1.0f, 0.95f));
-                canvas.disc(toe + Vec2{-6.0f, -8.0f}, 7.0f, hsv(0.12f, 0.55f, 1.0f, 0.9f));
+                canvas.disc(toe + Vec2{-6.0f, -14.0f}, 7.0f, hsv(0.12f, 0.55f, 1.0f, 0.9f)); // lifting the foot
                 fingerShown = true;
             }
-    if (!fingerShown && down > 0.0f) // played by the sequencer
+    if (!fingerShown && down < 1.0f) // played by the sequencer, or falling back
         canvas.disc({gx, gTop + (gBottom - gTop) * down}, 5.0f, hsv(0.12f, 0.3f, 0.8f, 0.8f));
 }
 

@@ -506,20 +506,23 @@ SynthPatch makeTambourineHeadlessDouble() {
                            .jolt = 0.7f, .joltRim = 1.6f, .bodyLevel = 0.4f, .level = -15.0f});
 }
 
-// Hi-hat: two cymbals on a rod, the top one moved by a pedal. The lowest third of the strip is the
-// pedal (DrumMachine sends the finger there as Pedal, and the rest of the strip as the hat):
-// no finger is open, the finger at the top of the third just closes it, lower presses it shut.
-// The bottom cymbal is the Stop:
+// Hi-hat: two cymbals on a rod, the top one moved by a pedal. The foot rests on the pedal, holding
+// the hat closed. The lowest third of the strip lifts the foot (DrumMachine sends the finger there
+// as Pedal, and the rest of the strip as the hat): the finger at the bottom of the third barely
+// lifts it, a little higher the cymbals just touch, at the top it is open. Let go, the foot drops
+// back and the hat closes. The bottom cymbal is the Stop:
 //   open         the top cymbal rings freely, its shimmer is the Rattle "wash"
 //   half open    the cymbals beat against each other: the Stop's clash, made into sizzle
 //   closed       pressed together: a short "tsk"
-//   pedal down   the cymbals clap together: the "chick", as loud as the pedal is quick
+//   pedal down   the cymbals clap together: the "chick", as loud as the foot is quick
 // As they come together, the air between them cups the sound (the Stop's Cup): darker, shorter and
 // boxier, the lows fuller.
-// A hit rocks the top cymbal on its clutch (Swing), the more the nearer the edge: its sound swells
-// a little as it leans towards you and away. Open far enough, it rocks freely; nearer closed, its
-// rim comes down on the bottom cymbal on one side and bounces off, clashing (the Swing's Drop moves
-// the Stop's Tilt, its Gap the Swing's: a circle, through those Control links); closed, it is held.
+// A hit rocks the top cymbal a little on its clutch (Swing), the more the nearer the edge: its sound
+// swells a little as it leans towards you and away. The clutch holds it between felts on the rod,
+// so unlike a crash on its stand it hardly tilts, rocks quickly and soon stops; closed, it is held.
+// With the Swing's Clash on, a half open hat's rim comes down on the bottom cymbal on one side and
+// bounces off (the Swing's Drop moves the Stop's Tilt, its Gap the Swing's: a circle, through those
+// Control links); off, as here, it never reaches it.
 // Strikes run from the bell (the bottom of the hat's part of the strip) to the edge (the top).
 // So it is not a bell: the low modes leak their energy into the high ones as noise (Cascade), and
 // the high modes die quickly (Wash decay), so that noise blends instead of ringing as tones.
@@ -557,21 +560,22 @@ SynthPatch makeHiHat() {
     p.set(top, param::body::Centre, 0.0f);
     p.set(top, param::cymbal::Cascade, 0.22f); // over the whole tail
     p.set(top, param::cymbal::WashDecay, 20.0f);
-    p.set(bottom, param::stop::Gap, 3.0f);
+    p.set(pedal, param::pedal::Drop, 0.12f); // a relaxed foot falling back
+    p.set(bottom, param::stop::Gap, 12.0f); // a real hi-hat opens 10-15 mm
     p.set(bottom, param::stop::Hardness, 0.8f);
     p.set(bottom, param::stop::Damping, 0.35f);
     p.set(bottom, param::stop::Speed, 1.2f); // a quick foot
     p.set(bottom, param::stop::Position, 1.0f);
     p.set(bottom, param::stop::Cup, 0.5f);
     p.set(bottom, param::stop::Tilt, 0.0f); // all of it comes from the swing
-    // On a clutch, the top cymbal rocks quicker and smaller than a crash on its stand, and the felts
-    // soon stop it.
-    p.set(swing, param::swing::Rate, 4.0f);
-    p.set(swing, param::swing::Decay, 2.0f);
-    p.set(swing, param::swing::Kick, 2.5f);
-    p.set(swing, param::swing::Depth, 0.6f);
+    // Held between the clutch's felts: under a degree at the edge, rocking six times a second,
+    // still in about half a second.
+    p.set(swing, param::swing::Rate, 6.0f);
+    p.set(swing, param::swing::Decay, 0.5f);
+    p.set(swing, param::swing::Kick, 0.8f);
+    p.set(swing, param::swing::Depth, 0.3f);
     p.set(swing, param::swing::Position, 0.0f); // all of it comes from the finger
-    p.set(swing, param::swing::Clash, 1.0f);
+    p.set(swing, param::swing::Clash, 0.0f);
     p.set(swing, param::swing::Gap, 0.0f); // all of it comes from the bottom cymbal
     p.set(swing, param::swing::Radius, 17.8f); // 14"
     p.set(wash, param::rattle::Tone, 9000.0f);

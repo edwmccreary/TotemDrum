@@ -40,7 +40,7 @@ enum class NodeType : std::uint8_t {
     RestingHand, // the other fingers lying on the strip
     Pressure,
     Side, // side to side motion
-    Pedal, // a finger on the lowest part of the strip, as a hi-hat pedal (see DrumMachine)
+    Pedal, // the foot on a hi-hat pedal, lifted by a finger on the lowest part of the strip (see DrumMachine)
     Scrape, // a pressed finger dragged along the strip: how fast and firmly, and where
     // Moving values
     Random, // a new value at every strike
@@ -170,7 +170,12 @@ namespace stop {
 enum { Open, Gap, Hardness, Damping, Speed, Position, Width, Cup, Tilt };
 inline constexpr float kGapOutMm = 20.0f;
 } // namespace stop
-namespace pedal { enum { Zone }; }
+// Pedal: the foot resting on a hi-hat pedal, holding it down. A finger on the lowest part of the
+// strip (Zone) lifts it: the higher, the further. Let go, the foot falls back under its own
+// weight, gathering speed, in Drop. Its Down output is 1 = all the way down .. 0 = up.
+//   Zone  the share of the strip, from the bottom, that is the pedal
+//   Drop  how long the foot takes to fall back from all the way up
+namespace pedal { enum { Zone, Drop }; }
 // Scraper: something dragged over the surface, a finger, a stick or a brush. The surface's grit
 // knocks it, grain after grain, and each knock pushes the body where it touches.
 //   Drag      how fast and firmly it is dragged, 0 = not at all (link the Scrape node's Amount here)

@@ -23,6 +23,9 @@ constexpr float kSoftStop = 2e-3f;     // seconds a bounce off it lasts, Hardnes
 constexpr float kHardStop = 5e-5f;     // Hardness 1: metal on metal
 constexpr float kStopLoss = 1.0f;      // s/m: how much of a clash is lost, more the faster it closes
 constexpr float kPressSpeed = 0.01f;   // m/s: lets go this gently
+constexpr float kCarry = 0.15e-3f;     // s: a Stop closing at 1 m/s presses on 0.15 mm past the foot
+constexpr float kQuietClash = 1e-3f;   // N: a Stop's clash smaller than this is none (the hi-hat
+                                       // hears it 0.0075 to one: -100 dB)
 constexpr float kSteadySeconds = 0.001f; // force that changes slower than this doesn't clash
 constexpr float kDampingSteps = 20.0f; // the damping changes in steps, as recalculating costs time
 
@@ -68,7 +71,7 @@ struct AttackDecay {
 
 // --- Player and control nodes ---
 
-class PlayerNode final : public Node { // Strike, Finger, Resting Hand, Pressure, Side, Pedal, Scrape, Random
+class PlayerNode final : public Node { // Strike, Finger, Resting Hand, Pressure, Side, Scrape, Random
 public:
     using Node::Node;
     void adopt(const Node& old) noexcept override {
@@ -88,7 +91,6 @@ protected:
         case NodeType::RestingHand: control = {p.handPosition, p.handAmount}; break;
         case NodeType::Pressure: control[0] = p.pressure; break;
         case NodeType::Side: control[0] = p.side; break;
-        case NodeType::Pedal: control[0] = p.pedal; break;
         case NodeType::Scrape: control = {p.scrape, p.scrapePosition}; break;
         case NodeType::Random:
             if (c.struck)
@@ -100,6 +102,59 @@ protected:
 
 private:
     std::uint32_t random_ = 0x9E3779B9u;
+};
+
+// The foot on a hi-hat pedal (see param::pedal). It follows a finger lifting it at once (the Stop
+// it is linked to moves no faster than its Speed anyway); let go, it falls, faster and faster, as
+// far as all the way down in Drop, and the cymbals meet as fast as it is falling. It keeps where it
+// is when the program goes quiet: an open hat that has stopped ringing is still open, and closes
+// with a chick when let go.
+// Its Down is the rod's place (linked to a Stop's Open, -1 from 1). The finger lifts the foot
+// along a curve: from the bottom of the strip to where the cymbals part (Stop::kTouches) it presses
+// them less and less, and above that most of the strip is near closed, where half open sizzles.
+class PedalNode final : public Node {
+public:
+    using Node::Node;
+    void adopt(const Node& old) noexcept override {
+        const auto& o = static_cast<const PedalNode&>(old);
+        control = o.control;
+        down_ = o.down_;
+        falling_ = o.falling_;
+    }
+    void silence() noexcept override { falling_ = 0.0f; }
+    bool sounding() const noexcept override { return down_ < 1.0f && lift_ <= 0.0f; }
+
+protected:
+    void process(const Context& c) noexcept override {
+        lift_ = c.pad->controls.pedalLift;
+        const float target = 1.0f - footFor(std::clamp(lift_, 0.0f, 1.0f));
+        if (down_ < 0.0f || lift_ > 0.0f) { // the first block, or the finger holds it
+            down_ = target;
+            falling_ = 0.0f;
+        } else {
+            const auto dt = static_cast<float>(c.frames / c.sampleRate);
+            const float drop = setting(param::pedal::Drop);
+            falling_ += 2.0f / (drop * drop) * dt; // all the way down, from rest, in Drop
+            down_ = std::min(1.0f, down_ + falling_ * dt);
+            if (down_ >= 1.0f)
+                falling_ = 0.0f;
+        }
+        control[0] = down_;
+    }
+
+private:
+    static constexpr float kNearClosed = 5.0f; // how steep the curve above the parting point
+
+    static float footFor(float lift) noexcept { // 0..1, as Open
+        if (lift <= Stop::kTouches)
+            return lift;
+        const float apart = (lift - Stop::kTouches) / (1.0f - Stop::kTouches);
+        return Stop::kTouches + (1.0f - Stop::kTouches) * std::pow(apart, kNearClosed);
+    }
+
+    float lift_ = 0.0f;
+    float down_ = -1.0f;   // < 0: not placed yet
+    float falling_ = 0.0f; // per second
 };
 
 class LfoNode final : public Node {
@@ -593,9 +648,11 @@ void ForceInput::settingsChanged(const Context&) noexcept {
 void Stop::silence() noexcept {
     clash_.fill(0.0f);
     drop_ = dropStart_ = dropStep_ = 0.0f;
-    steady_ = {};
-    if (gap_ < 0.0f && gap_ > -0.5f) // the body has let go of its pressed shape: press in again
-        gap_ = 0.0f;
+    step_ = 0.0f;
+    // Pressed together (a closed hi-hat, the foot resting on the pedal), it stays pressed, and the
+    // body keeps the shape it holds it in (see ModalBody::silence): it wakes as it went quiet.
+    if (!pressing())
+        steady_ = {};
 }
 
 void Stop::adopt(const Node& node) noexcept {
@@ -616,8 +673,9 @@ void Stop::settingsChanged(const Context& c) noexcept {
     smooth_ = 1.0f - std::exp(-dt_ / kSteadySeconds);
     const float open = setting(param::stop::Open);
     if (open >= kTouches) {
-        const float apart = (open - kTouches) / (1.0f - kTouches);
-        target_ = setting(param::stop::Gap) * 0.001f * apart * apart * apart; // most of the travel near closed
+        // As the rod moves: a foot falling onto the pedal brings them together as fast as it falls.
+        // (The Pedal gives a finger lifting it most of the strip near closed.)
+        target_ = setting(param::stop::Gap) * 0.001f * (open - kTouches) / (1.0f - kTouches);
     } else {
         target_ = -kDeepest * (kTouches - open) / kTouches;
     }
@@ -628,7 +686,12 @@ void Stop::settingsChanged(const Context& c) noexcept {
 }
 
 void Stop::process(const Context& c) noexcept {
-    sound[1] = clash_; // output 1: Clash
+    // Output 1: Clash. Held pressed together, what is left of the cymbal's ringing still stirs the
+    // force a little for a long time: far too little to hear, but enough to keep a Rattle going.
+    const bool heard = std::any_of(clash_.begin(), clash_.end(), [](float f) { return f > kQuietClash; });
+    sound[1] = clash_;
+    if (!heard)
+        sound[1].fill(0.0f);
     clash_.fill(0.0f);
     if (gap_ < -0.5f) // the first block: it is already where it should be
         gap_ = target_;
@@ -641,6 +704,14 @@ void Stop::process(const Context& c) noexcept {
     float end = gap_ + std::clamp(target_ - gap_, -most, most);
     if (lettingGo)
         end = std::min(end, 0.0f);
+    // Closing into the press, the cymbals don't stop dead where the foot puts them: carried by
+    // their weight, they press on as far as the speed they came at takes them (kCarry), then the
+    // foot's place takes over again (letting go gently). So a foot falling onto the pedal chicks.
+    const float coming = -step_ * frames; // m it closed in the last block
+    if (!lettingGo && coming > 0.0f && target_ <= 0.0f && end <= target_ + 1e-9f) { // (within rounding)
+        const float deepest = std::max(-kDeepest, target_ - coming / (frames * dt_) * kCarry);
+        end = std::max(std::min(end, deepest), gap_ - std::max(coming, most));
+    }
     if (std::abs(target_ - end) < 1e-9f)
         end = target_;
     step_ = (end - gap_) / frames;
@@ -887,9 +958,9 @@ std::unique_ptr<Node> makeNode(const PatchNode& n) {
     case NodeType::RestingHand:
     case NodeType::Pressure:
     case NodeType::Side:
-    case NodeType::Pedal:
     case NodeType::Scrape:
     case NodeType::Random: return std::make_unique<PlayerNode>(n);
+    case NodeType::Pedal: return std::make_unique<PedalNode>(n);
     case NodeType::Lfo: return std::make_unique<LfoNode>(n);
     case NodeType::Envelope: return std::make_unique<EnvelopeNode>(n);
     case NodeType::Striker: return std::make_unique<Striker>(n);

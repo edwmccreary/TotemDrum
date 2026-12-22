@@ -108,8 +108,8 @@ Stereo demo(const SynthPatch& patch) {
     return out;
 }
 
-// Hi-hat: closed eighth notes, then open, half open, the pedal alone, an open note closed by the
-// pedal, and strikes from the bell to the edge.
+// Hi-hat: closed eighth notes (the foot resting on the pedal), then open, half open, the pedal
+// alone, an open note closed by letting the foot drop, and strikes from the bell to the edge.
 Stereo hiHatDemo(const SynthPatch& patch) {
     auto program = compiled(patch);
     SynthProgram::RenderParams p;
@@ -118,30 +118,33 @@ Stereo hiHatDemo(const SynthPatch& patch) {
         program->strike(velocity);
         play(*program, p, out, seconds);
     };
-    auto pedal = [&](float down, double seconds) {
-        p.controls.pedal = down;
+    auto pedal = [&](float lift, double seconds) { // how far a finger lifts the foot, 0 = let go
+        p.controls.pedalLift = lift;
         program->wake();
         play(*program, p, out, seconds);
     };
     p.controls.position = 0.7f;
-    pedal(0.7f, 0.3);
+    pedal(0.0f, 0.3);
     for (int i = 0; i < 8; ++i)
         hit(i % 2 == 0 ? 0.85f : 0.5f, 0.2);
-    pedal(0.0f, 0.3);
+    pedal(1.0f, 0.3);
     hit(0.8f, 1.5);
-    for (float down : {0.25f, 0.3f, 0.35f}) { // half open: sizzle
-        pedal(down, 0.2);
+    for (float lift : {0.78f, 0.75f, 0.73f}) { // half open: sizzle
+        pedal(lift, 0.2);
         hit(0.8f, 0.8);
     }
-    pedal(0.0f, 0.5);
-    for (int i = 0; i < 4; ++i) { // the pedal alone
+    pedal(1.0f, 0.5);
+    for (int i = 0; i < 4; ++i) { // the pedal alone: pushed down, then lifted
+        pedal(0.001f, 0.25);
         pedal(1.0f, 0.25);
-        pedal(0.0f, 0.25);
     }
-    hit(0.9f, 0.4); // open, then closed by the pedal
-    pedal(1.0f, 0.6);
-    pedal(0.0f, 0.3);
-    p.controls.pedal = 0.7f;
+    for (int i = 0; i < 4; ++i) { // let go, and the foot drops
+        pedal(0.0f, 0.25);
+        pedal(1.0f, 0.25);
+    }
+    hit(0.9f, 0.4); // open, then closed by letting the foot drop
+    pedal(0.0f, 0.9);
+    p.controls.pedalLift = 0.0f;
     for (float position : {0.05f, 0.3f, 0.6f, 0.9f}) { // closed, from the bell to the edge
         p.controls.position = position;
         hit(0.8f, 0.4);
@@ -281,9 +284,9 @@ Stereo scrapeDemo(const SynthPatch& patch) {
         }
         p.controls.scrape = 0.0f;
     };
-    const std::vector<float> pedals = hiHat ? std::vector<float>{0.0f, 0.7f} : std::vector<float>{0.0f};
+    const std::vector<float> pedals = hiHat ? std::vector<float>{1.0f, 0.0f} : std::vector<float>{0.0f}; // open, closed
     for (const float pedal : pedals) {
-        p.controls.pedal = pedal;
+        p.controls.pedalLift = pedal;
         // The same 80% of the strip, quicker each time (a scrape's amount follows the speed).
         const double times[] = {2.0, 1.0, 0.5, 0.3};
         const float amounts[] = {0.15f, 0.4f, 0.7f, 1.0f};
@@ -314,7 +317,7 @@ void speedTest(const SynthPatch& patch, bool scraping = false) {
         pads.push_back(compiled(patch));
     std::vector<float> l(kBufferFrames), r(kBufferFrames);
     SynthProgram::RenderParams p;
-    p.controls.pedal = patch.findType(NodeType::Pedal) != nullptr ? 0.7f : 0.0f; // closed: the most work
+    p.controls.pedalLift = patch.findType(NodeType::Pedal) != nullptr ? 0.3f : 0.0f; // pressed: the most work
     const ScopedNoDenormals noDenormals;
     using Clock = std::chrono::steady_clock;
     double worst = 0.0;

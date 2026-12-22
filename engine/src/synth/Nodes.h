@@ -130,6 +130,8 @@ public:
     virtual bool holds() const noexcept { return false; }
     // How much it cups the air against a Cymbal's underside, 0..1 (a Stop: see param::stop::Cup).
     virtual float cupping() const noexcept { return 0.0f; }
+    // Pressed into the body, and staying there when the program goes quiet (a Stop).
+    virtual bool pressing() const noexcept { return false; }
 
     float position() const noexcept { return position_; }
     float width() const noexcept { return width_; }
@@ -210,6 +212,7 @@ private:
     void runTouched(const Context& ctx, bool soundIn) noexcept;
     void blockSteady(const Context& ctx) noexcept;
     void updateNonlinear(const Context& ctx) noexcept; // Cymbal: Cascade, Wash decay, Wander
+    void followHeld(const Context& ctx) noexcept;
     void followRest() noexcept;                        // one sample of each
     void cascade() noexcept;
     void wander() noexcept;
@@ -233,6 +236,8 @@ private:
     Modes restRe_{};
     Modes restIm_{};
     float restFollow_ = 0.0f;  // share of the way the rest moves per sample
+    Modes heldRe_{};           // where it is held, for sounding() (followHeld): 0 unless it can be pressed
+    Modes heldIm_{};
     float wanderDepth_ = 0.0f;  // how far the high modes' pitches drift, as a share of themselves (rms)
     float wanderFollow_ = 0.0f; // of the noises' low-pass, per sample
     float wanderScale_ = 0.0f;  // makes the low-passed noises' mean square 1
@@ -352,11 +357,12 @@ public:
     using Toucher::Toucher;
     void silence() noexcept override;
     void adopt(const Node& old) noexcept override;
-    bool sounding() const noexcept override { return gap_ != target_ || gap_ < 0.0f; }
+    bool sounding() const noexcept override { return gap_ != target_; }
     bool touching() const noexcept override { return std::min(gap_ - drop_, start_ - dropStart_) < kReach; }
     float push(int frame, float free, float compliance) noexcept override;
     float dampingAmount() const noexcept override { return damping_; }
     float cupping() const noexcept override { return cup_; }
+    bool pressing() const noexcept override { return gap_ < 0.0f && gap_ > -0.5f; }
 
 protected:
     void settingsChanged(const Context& c) noexcept override;

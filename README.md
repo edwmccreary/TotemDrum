@@ -88,7 +88,8 @@ The **Hardware** window represents the front panel and is played with the mouse:
   Resting fingers are soft lavender shapes, pressure a magenta glow, side motion shifts the whole drum. The shell or
   resonator glows with its own sound, snare wires shimmer, noise throws sparks, and Filter, Drive and Output are cards. A hi-hat shows its bottom cymbal peeking out as far as the cymbals are apart, a lavender rim when they
   are pressed together and sparks when they clash; on the right it is drawn from the side, opening and closing, with
-  its pedal and a gauge of the pedal part of the strip. A kick is also drawn from the side: the pedal swinging the
+  its pedal, the foot resting on it (lifted by the finger, dropping back when let go), and a gauge of the pedal part
+  of the strip. A kick is also drawn from the side: the pedal swinging the
   beater in (held against the head while it is buried), both heads bending, the air inside glowing, the port and the
   pillow on the rock kick. A tambourine shows its skin (or the open ring and its handle), the frame, and the jingles
   glowing as they ring, with rays at each clash and lavender while pressing chokes them; on the right it is drawn from
@@ -168,10 +169,12 @@ as long as the room's size and walls make it. With headphones it is heard throug
 later and in the head's shadow, the outer ear's echoes): sounds come from the left or right, in front or behind,
 above or below. On speakers each path is panned. With *Allow outside* off, a point beyond the walls is heard and
 drawn just inside them; on, it is heard through the wall, quieter and muffled. A pad that is dry goes straight to
-the mix with its Pan. **Hi-hat:** the lowest third of its strip (shaded on the panel) is the pedal: no finger there is open, a finger
-at the top of the third lets the cymbals just touch (half open, they sizzle), lower presses them shut, and landing
-quickly on it makes the "chick". The rest of the strip is the cymbal, from the bell to the edge. With the keyboard the
-bottom key holds the pedal shut while the middle and top keys play. **Tambourine** (headed or headless, one or two rows
+the mix with its Pan. **Hi-hat:** the lowest third of its strip (shaded on the panel) is the pedal, with the foot resting on it: no finger
+there is closed. A finger there lifts the foot, the higher the further: low in the third the cymbals are still pressed
+together, a little over halfway up they just touch (half open, they sizzle), at the top they are open. Let go and
+the foot drops back, closing them with a "chick", louder the higher it was. The rest of the strip is the cymbal, from
+the bell to the edge. With the keyboard the bottom key lifts the foot halfway up the third (still closed, looser) while
+the middle and top keys play; click higher up the pedal to open it. **Tambourine** (headed or headless, one or two rows
 of jingles; the *Tambourines on 5-8* button puts all four on pads 5-8): move the touch pad side to side to shake it
 (Shift + drag, so the click doesn't strike it), strike it to hit it with the other hand, low on the strip in the middle
 (more skin, fewer jingles), high by the rim (more jingle). Hold the pad down to choke the jingles.

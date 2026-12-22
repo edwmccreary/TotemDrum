@@ -45,7 +45,8 @@ constexpr ParamInfo kHandParams[] = {{"Position", "", 0.0f, 1.0f, 0.5f, kLinear}
 constexpr ParamInfo kForceParams[] = {{"Strength", "x", 0.01f, 10.0f, 1.0f, kLog},
                                       {"Position", "", 0.0f, 1.0f, 0.3f, kLinear},
                                       {"Width", "", 0.0f, 0.6f, 0.05f, kLinear}};
-constexpr ParamInfo kPedalParams[] = {{"Zone", "", 0.1f, 0.6f, 1.0f / 3.0f, kLinear}}; // share of the strip, from the bottom
+constexpr ParamInfo kPedalParams[] = {{"Zone", "", 0.1f, 0.6f, 1.0f / 3.0f, kLinear}, // share of the strip, from the bottom
+                                      {"Drop", "s", 0.02f, 1.0f, 0.12f, kLog}};
 // Open: 0 = pressed firmly together, kStopTouches (0.6) = just touching, 1 = Gap apart.
 constexpr ParamInfo kStopParams[] = {{"Open", "", 0.0f, 1.0f, 1.0f, kLinear},
                                      {"Gap", "mm", 0.1f, 20.0f, 3.0f, kLog},

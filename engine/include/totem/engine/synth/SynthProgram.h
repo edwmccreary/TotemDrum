@@ -21,7 +21,10 @@ struct PadControls {
     float handAmount = 0.0f;   // 0 = nothing resting on the strip
     float pressure = 0.0f;
     float side = 0.0f; // -1 left .. 1 right
-    float pedal = 0.0f; // finger on the pedal part of the strip: 0 = none or at its top .. 1 = at the bottom
+    // How far a finger on the pedal part of the strip lifts the foot: 0 = no finger (the foot rests
+    // on the pedal, holding it down; let go, it falls back there) .. 1 = all the way up. A finger
+    // at the bottom of the part is just above 0.
+    float pedalLift = 0.0f;
     float level = 0.0f; // pad control mode: replaces one setting (see LevelTarget), 0 = none
     float scrape = 0.0f;         // a pressed finger dragged along the strip: 0 = none .. 1 = fast and firm
     float scrapePosition = 0.5f; // where it is

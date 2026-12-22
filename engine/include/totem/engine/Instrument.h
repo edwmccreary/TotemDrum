@@ -36,7 +36,7 @@ inline constexpr int kSizeControl = 17;        // striking finger: contact size
 inline constexpr int kHandPositionControl = 18; // fingers resting on the strip
 inline constexpr int kHandAmountControl = 19;   // 0 = none
 inline constexpr int kLevelControl = 20;        // pad control mode: value 0..1 of the pad's LevelTarget, 0 = none
-inline constexpr int kPedalControl = 21;        // a finger on the pedal part of the strip: 0 = none .. 1 = all the way down
+inline constexpr int kPedalControl = 21;        // a finger on the pedal part of the strip lifting the foot: 0 = none .. 1 = all the way up
 inline constexpr int kScrapeControl = 22;       // a pressed finger dragged along the strip: 0 = none .. 1 = fast and firm
 inline constexpr int kScrapePositionControl = 23; // where that finger is
 

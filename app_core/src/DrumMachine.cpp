@@ -18,6 +18,7 @@ constexpr auto kLedFlash = std::chrono::milliseconds(60);
 constexpr auto kStrikeWindow = std::chrono::milliseconds(30); // a finger and its strike arrive this close together
 constexpr auto kPatchInterval = std::chrono::milliseconds(10);
 constexpr float kPositionStep = 0.003f; // ignore smaller finger movements
+constexpr float kLeastLift = 0.001f;   // a finger at the bottom of a pedal: not quite no finger
 constexpr float kLightestHand = 0.35f;  // how much the lightest resting finger dampens
 constexpr float kScrapeStep = 0.01f;    // smaller changes of a scrape aren't sent
 constexpr int kPitchRange = 12;         // semitones up and down on the strip
@@ -728,7 +729,8 @@ void DrumMachine::handleControl(const hal::ControlEvent& e) {
 //   strip      where the pad is struck, and other fingers resting there dampen it. With note
 //              repeat on it sets the speed instead (NoteRepeat.h), and with F3 held the pitch.
 //              An instrument with a pedal (a hi-hat) has it on the lowest part of the strip
-//              (pedalZone): a finger there works the pedal, and a strike with it plays nothing else.
+//              (pedalZone): the foot rests on it, holding it down, a finger there lifts the foot,
+//              and a strike with it plays nothing else.
 void DrumMachine::handleTouchPad(const hal::ControlEvent& e) {
     using hal::ControlType;
     if (e.id >= touchPads_.size())
@@ -829,8 +831,8 @@ void DrumMachine::releaseAllPads() {
             pad.handAmount = 0.0f;
             send(cmd::padControl(target, kHandAmountControl, 0.0f));
         }
-        if (pad.pedal > 0.0f) {
-            pad.pedal = 0.0f;
+        if (pad.pedalLift > 0.0f) { // the foot drops back
+            pad.pedalLift = 0.0f;
             send(cmd::padControl(target, kPedalControl, 0.0f));
         }
         if (pad.scrape > 0.0f) {
@@ -964,10 +966,11 @@ void DrumMachine::updateFingers(int id) {
     pad.fingerPosition = latest != nullptr ? latest->position : -1.0f;
     sendRepeat(id);
 
-    const float down = pedal != nullptr ? 1.0f - pedal->position / zone : 0.0f;
-    if ((down == 0.0f) != (pad.pedal == 0.0f) || std::abs(down - pad.pedal) >= kPositionStep) {
-        pad.pedal = down;
-        send(cmd::padControl(target, kPedalControl, down));
+    // Just above 0 at the bottom of the pedal part: 0 is no finger, and the foot falling back.
+    const float lift = pedal != nullptr ? std::clamp(pedal->position / zone, kLeastLift, 1.0f) : 0.0f;
+    if ((lift == 0.0f) != (pad.pedalLift == 0.0f) || std::abs(lift - pad.pedalLift) >= kPositionStep) {
+        pad.pedalLift = lift;
+        send(cmd::padControl(target, kPedalControl, lift));
     }
 
     if (striking != nullptr && !noteRepeat_) {

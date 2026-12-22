@@ -64,10 +64,15 @@ hi-hat's top cymbal rocking onto the bottom one is such a circle.
   14 and 25 s) and a gentle Cascade. (An earlier `Coupling`, a cheap von Kármán plate, is in the git history: it
   gathered the energy into single modes instead of spreading it.) `totem_synth_lab FILE.wav hihat SETTING VALUE ...`
   renders the hi-hat demo with other cymbal settings.
-* **Stop** is something the body rests on or clashes with: the bottom cymbal of a hi-hat. `Open` sets the gap to it
-  (below the touch point it presses in), and it travels there at most at `Speed`. Closing fast, the two clap together
-  (the "chick"); nearly closed, a ringing cymbal beats against it (its `Clash` output, linked to a Rattle, is the
-  sizzle); pressed, it holds the cymbal and chokes it (`Damping`). It lets go gently, so opening makes no sound.
+* **Stop** is something the body rests on or clashes with: the bottom cymbal of a hi-hat. `Open` sets the gap to it,
+  as the rod moves: 0.6 just touching, 1 `Gap` apart, evenly between; below 0.6 it presses in, up to 0.2 mm at 0. It
+  travels there at most at `Speed`. Closing fast, the two clap together (the "chick"): carried by their weight, they
+  press on past where the foot puts them, as far as the speed they meet at takes them (0.15 mm at 1 m/s), so a foot
+  falling onto the pedal chicks as hard as it falls. Nearly closed, a ringing cymbal beats against it (its `Clash`
+  output, linked to a Rattle, is the sizzle; a clash under a thousandth of a newton counts as none); pressed, it holds
+  the cymbal and chokes it (`Damping`). It lets go gently, so opening makes next to no sound. Pressed when the pad goes
+  quiet, it stays pressed and the cymbal keeps the shape it is held in, so a closed hi-hat (the foot resting on its
+  pedal) lets the pad sleep, and wakes without a chick.
   `Cup` is the air between the two cymbals as they come together: it grows steeply as the gap closes below about a
   millimetre (as 1 / (1 + (gap / 0.7 mm)^3), squeezing air out of a gap being that much harder the narrower it is), and
   at 0 there is none. Three things happen in the Cymbal it touches: the air squeezed out of the gap damps the low,
@@ -77,10 +82,14 @@ hi-hat's top cymbal rocking onto the bottom one is such a circle.
   through the slit at the rim, muffled; and the bottom cymbal stops that underside sound cancelling the top side's,
   so the lows come out fuller. Together: darker, shorter, boxier. `Tilt` brings the cymbal's rim down towards it by
   that many mm (link a Swing's `Drop` here). Its `Gap` output is the gap now, 0..1 for 0..20 mm (0 when touching).
-* **Pedal** is a finger on the lowest part of the strip (`Zone`, a third by default). An instrument with a Pedal node
-  has its strip split: `DrumMachine` sends the finger there as the pedal (0 = none or at the top of the zone, 1 = at
-  the bottom), and the rest of the strip as if it were the whole strip. A strike that lands on the pedal plays nothing
-  else; the pedal makes its own sound.
+* **Pedal** is the foot on a hi-hat pedal. It rests there, holding the pedal down (its `Down` output 1); a finger on
+  the lowest part of the strip (`Zone`, a third by default) lifts it, the higher the further. An instrument with a
+  Pedal node has its strip split: `DrumMachine` sends the finger there as how far it lifts the foot (0 = no finger, just
+  above 0 at the bottom of the zone, 1 at the top), and the rest of the strip as if it were the whole strip. The foot
+  follows the finger at once; let go, it falls back under its own weight, faster and faster, all the way down in
+  `Drop` (0.12 s). `Down` is the rod's place, linked to the Stop's `Open`: the finger lifts it along a curve, so the
+  bottom 60% of the zone presses the cymbals together less and less, and above that most of the zone is near closed,
+  where half open sizzles. A strike that lands on the pedal plays nothing else; the pedal makes its own sound.
 * **Jingles** are a tambourine's: pairs of thin discs on pins in slots round the frame (`Slots` per row, 1 or 2
   `Rows`, the second row between the first one's slots). The hand holds the frame (`Hand`, moved by side motion); the
   frame follows it like a mass on a soft spring (a wrist). Along their pins the discs are free, but they grip them a
@@ -102,8 +111,9 @@ hi-hat's top cymbal rocking onto the bottom one is such a circle.
   lowest point (`Radius` times the tilt), 0..1 for 0..20 mm. With `Clash` on, its rim can't dip below `Gap` mm: it
   bounces off what is there, keeping 60% of its speed, and in that block `Drop` also says how far it would have gone
   on, the hit the Stop feels. At a `Gap` of 0 it is held flat, Clash on or off. On the hi-hat, the Stop's Gap output
-  is linked to the Swing's Gap and the Swing's Drop to the Stop's Tilt: a rocking top cymbal clashes on the bottom
-  one on one side, once a rock, when the hats are close enough; closed, it is held.
+  is linked to the Swing's Gap and the Swing's Drop to the Stop's Tilt: with Clash on (it is off in the preset), a
+  rocking top cymbal clashes on the bottom one on one side, once a rock, when the hats are close enough; closed, it
+  is held.
 * **Scrape** is a finger pressed on the strip and dragged along it: `Amount` (0 = not moving .. 1 = as fast and firm as
   it goes) and `Position` (where that finger is). Like every input it can be linked to any setting.
 * **Scraper** is something dragged over the body: a fingertip, a stick, a brush. The surface is rough, so it is knocked
@@ -144,7 +154,7 @@ corrected to what they would have been. Only the hardness that `Edge` gave the s
 | Tambourine, Tambourine Double | 10", a skin, one or two rows of brass jingles. Move the pad side to side to shake it: gently does nothing, the faster, the more the jingles crash. Strike it to hit it: low on the strip in the middle (the skin's thump, few jingles), high by the rim (bright, more jingle). Press the pad to choke the jingles. Drag a finger over it for a thumb roll: the thumb sticks and slips, and each slip shakes the jingles (the link from the Scraper's Slip to the Jingles) |
 | Headless Tambourine, Headless Double | A plastic ring with a handle and steel jingles (brighter, ringing longer). The same playing; a hit knocks the frame |
 | Thin Crash, Medium Crash | (Tone Level on the first edit page, as on the hi-hat.) 16" thin (quick, darker, shorter) and 18" medium (brighter, louder, a longer wash). The strip runs from the bell (the bottom) to the edge (the top). The bell is a clear, darker ping that rings on (a small Cymbal of its own, struck by a second stick that only strikes hard near the bottom of the strip); out on the bow, a ping with some wash; at the edge the stick's shoulder catches it, harder and wider, and the full crash blooms. Press the pad to grab it: lightly, fingertips on the bow dull it; harder, the hand moves out and grabs the edge and chokes it, the bell too, and stops it rocking. A hit rocks it on its stand (Swing), more at the edge: the wash swells and fades as it leans towards you and away. Dragged: the stick's tip over the grooves |
-| Hi-hat | (Tone Level on the first edit page: the cymbal's tone, apart from the wash and sizzle.) Lowest third of the strip: the pedal. No finger: open, ringing. Finger at the top of the third: half open, sizzling. Lower: closed, a short "tsk", tighter the lower. Land quickly on it: the "chick". As the cymbals come together the air between them cups the sound (the Stop's `Cup`, halfway): darker, shorter, boxier. Above the pedal: the stick, from the bell to the edge. A hit rocks the top cymbal on its clutch (a few degrees at most, more at the edge), and its sound swells a little as it leans; half open, its rim comes down on the bottom cymbal on one side, once a rock (the Swing's `Clash`, on); closed, it is held. Dragged above the pedal: the stick's tip over the grooves, a metallic zip that rises with the speed |
+| Hi-hat | (Tone Level on the first edit page: the cymbal's tone, apart from the wash and sizzle.) Lowest third of the strip: the pedal. The foot rests on it: no finger is closed, a short "tsk". A finger there lifts the foot: at the bottom of the third the cymbals are still pressed together, looser the higher; a little over halfway up they just touch (half open, sizzling); at the top, open, ringing. Let go and the foot drops back: the cymbals close with a "chick", louder the higher it was lifted. Slide the finger down fast for a sharper chick. As the cymbals come together the air between them cups the sound (the Stop's `Cup`, halfway): darker, shorter, boxier. Above the pedal: the stick, from the bell to the edge. A hit rocks the top cymbal a little on its clutch: held between the felts, half a degree at the edge, six times a second, still within half a second; its sound swells a little as it leans. Closed, it is held. (The Swing's `Clash` is off: on, a half open hat's rim would come down on the bottom cymbal on one side, once a rock.) Dragged above the pedal: the stick's tip over the grooves, a metallic zip that rises with the speed |
 
 Every instrument scrapes when a finger is dragged over it; the others quietly: the dayan (smooth patch, rougher
 skin), the tambourines (a thumb on the skin; a fingernail on the headless ones' plastic ring), the marimba (smooth
@@ -160,7 +170,8 @@ These are calculated, not copied from recordings: change them by ear.
   before, are the resting hand (`DrumMachine::strikeLanded`).
 * Finger position and size and the resting hand are recorded with the notes, as control channels 16-19. A note played
   in pad control mode also records its pitch, or its value of the chosen setting as control 20 (`kLevelControl`). The
-  pedal is control 21 (`kPedalControl`); like the resting hand it stays put between notes. So does a scrape, controls
+  pedal is control 21 (`kPedalControl`, how far the finger lifts the foot); like the resting hand it stays put between
+  notes, and let go (0) the foot drops back. So does a scrape, controls
   22 and 23 (`kScrapeControl`, `kScrapePositionControl`), as it needs no strike.
 * **Scraping.** Any finger on the strip, striking or resting, that is dragged fast enough scrapes the pad; the fastest
   one counts (`DrumMachine::updateScrape`). `ScrapeTracker` measures each finger's speed from the positions the strip
