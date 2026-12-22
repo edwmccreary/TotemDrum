@@ -168,6 +168,9 @@ namespace body { enum { Pitch, Decay, HighDamping, Weight, Centre, Overtones, Te
 //               louder the sooner they die (and the whole cymbal quieter, to stay as loud as
 //               other instruments)
 // With Cascade on, the low modes only hold the energy, and are heard much quieter.
+// A Cymbal has two sound outputs: Sound, the wash (the modes from 8 times its pitch up, where the
+// Cascade's noise goes: the crash and the sizzle), and Tone, the low modes, which ring as notes. Each
+// can have its own Output (its own level), or go through its own Filter or Drive.
 namespace cymbal { enum { Cascade = param::body::Centre + 1, Wander, WashDecay }; }
 namespace tube { enum { Pitch, Decay, Overtones, Shape, FollowPitch }; }
 namespace noise { enum { Attack, Decay, Tone, Focus }; }

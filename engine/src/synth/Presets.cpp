@@ -9,6 +9,10 @@ namespace totem {
 
 namespace {
 
+// A cymbal's Tone (its low modes, which ring as notes) goes to an Output of its own, this many dB
+// below the rest: half as loud as it was heard before it had one.
+constexpr float kToneLevel = -6.0f;
+
 struct Builder {
     SynthPatch patch;
 
@@ -528,6 +532,7 @@ SynthPatch makeHiHat() {
     const auto wash = b.add(NodeType::Rattle, 0.75f, 0.25f);
     const auto sizzle = b.add(NodeType::Rattle, 0.75f, 0.75f);
     const auto output = b.add(NodeType::Output, 0.95f, 0.4f);
+    const auto tone = b.add(NodeType::Output, 0.95f, 0.7f); // the cymbal's Tone, on its own level
 
     auto& p = b.patch;
     p.set(stick, param::striker::Hardness, 0.85f);
@@ -559,6 +564,7 @@ SynthPatch makeHiHat() {
     p.set(sizzle, param::rattle::Gap, 0.0f);
     p.set(sizzle, param::rattle::Release, 6.0f);
     p.set(output, param::output::Level, 0.0f);
+    p.set(tone, param::output::Level, kToneLevel);
 
     b.link(strike, 0, stick);
     b.link(finger, 0, stick, param::striker::Position);
@@ -570,6 +576,7 @@ SynthPatch makeHiHat() {
     b.link(bottom, 0, top);
     b.link(side, 0, top, param::body::Decay, 0.3f);
     b.link(top, 0, output);
+    b.link(top, 1, tone);
     b.link(top, 0, wash);
     b.link(bottom, 1, sizzle);
     b.link(wash, 0, output, 0, 1.0f);
@@ -625,6 +632,7 @@ SynthPatch makeCrash(const CrashKind& k) {
     const auto bell = b.add(NodeType::Cymbal, 0.55f, 0.1f);
     const auto swing = b.add(NodeType::Swing, 0.8f, 0.55f);
     const auto output = b.add(NodeType::Output, 0.95f, 0.4f);
+    const auto tone = b.add(NodeType::Output, 0.95f, 0.7f); // the cymbal's Tone, on its own level
 
     auto& p = b.patch;
     p.set(stick, param::striker::Hardness, 0.85f);
@@ -666,6 +674,7 @@ SynthPatch makeCrash(const CrashKind& k) {
     p.set(swing, param::swing::Position, 0.0f); // all of it comes from the finger
     p.set(swing, param::swing::Hold, 0.0f);
     p.set(output, param::output::Level, k.level);
+    p.set(tone, param::output::Level, k.level + kToneLevel);
 
     b.link(strike, 0, stick);
     b.link(strike, 0, swing);
@@ -683,12 +692,14 @@ SynthPatch makeCrash(const CrashKind& k) {
     b.link(bellStick, 0, bell);
     b.link(pressure, 0, bell, param::body::Decay, -1.0f); // the hand on the cymbal stops the bell too
     b.link(bell, 0, swing, 0, kBellLevel);
+    b.link(bell, 1, swing, 0, kBellLevel); // the bell is all tone: it keeps its own level
     b.link(pressure, 0, hand, param::hand::Amount, 0.5f);
     b.link(pressure, 0, hand, param::hand::Position, 0.6f);
     b.link(pressure, 0, swing, param::swing::Hold);
     b.link(hand, 0, cymbal);
     b.link(cymbal, 0, swing);
     b.link(swing, 0, output);
+    b.link(cymbal, 1, tone); // low: it hardly swells with the swing
     // The stick's tip over the lathed grooves, as on the hi-hat, but a bigger, thinner cymbal.
     b.scrape(cymbal, {.level = 0.5f, .grain = 2000.0f, .hardness = 0.85f, .width = 0.02f, .ridges = 0.6f, .grip = 0.2f});
     return p;

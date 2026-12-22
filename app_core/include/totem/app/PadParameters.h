@@ -25,7 +25,8 @@ using ParameterPage = std::vector<PadParameter>; // up to kParametersPerPage
 // pan, ...) and the Output nodes; page 2 where it stands in the room (in it or dry, X, Y, Z); then
 // come the other nodes of its instrument (patch nullptr = a sample pad), sound makers first. A
 // node's settings are never split over two pages. If the pad buttons run out before every node has
-// a page, page 1's free places are used too.
+// a page, page 1's free places are used too, and then page 2's. An Output that hears a cymbal's
+// Tone is shown as "Tone" (Tone Level, Tone Pan).
 std::vector<ParameterPage> parameterPages(const SynthPatch* patch);
 
 // Every page in one list, for choosing one of them.

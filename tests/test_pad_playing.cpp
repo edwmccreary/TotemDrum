@@ -736,6 +736,21 @@ TEST_CASE("Drum machine: edit mode pages, and the strips set the values") {
     press(padButton(7)); // there is no page 8
     CHECK(machine.editPage() == 2);
 
+    // A crash: its cymbal's Tone has an Output of its own, beside the main one on the first page;
+    // and every setting has a place.
+    const SynthPatch crash = makeMediumCrash();
+    const auto crashPages = app::parameterPages(&crash);
+    auto onFirst = [&](const std::string& name) {
+        return std::any_of(crashPages[0].begin(), crashPages[0].end(), [&](const auto& p) { return p.name == name; });
+    };
+    CHECK(onFirst("Output\nLevel"));
+    CHECK(onFirst("Tone\nLevel"));
+    CHECK(onFirst("Tone\nPan"));
+    std::size_t settings = 7; // the pad's pitch, level and pan; where it stands in the room
+    for (const PatchNode& n : crash.nodes)
+        settings += nodeInfo(n.type).params.size();
+    CHECK(app::allParameters(&crash).size() == settings);
+
     // Hold F4 and press a pad button: another pad, and edit mode stays on.
     hold(app::ids::kButtonEdit, true);
     press(padButton(4));

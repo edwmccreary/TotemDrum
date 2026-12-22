@@ -222,6 +222,10 @@ void ModalBody::updateTuning(const Context& ctx) noexcept {
         const float audible = std::min(1.0f, std::max(0.0f, (0.45f - hz * period) * 20.0f));
         sound_[at(k)] = table_.sound[at(k)] * audible * washBoost_[at(k)];
         air_[at(k)] = table_.air[at(k)] * audible;
+        if (cymbal_ && k < lowModes_) { // a cymbal's low modes are its Tone output (a cymbal moves no air)
+            air_[at(k)] = sound_[at(k)];
+            sound_[at(k)] = 0.0f;
+        }
 
         const float y = 0.25f * std::min(loss_[at(k)] * period, 1.0f);
         const float root = (1.0f - y) / (1.0f + y); // exp(-2y)

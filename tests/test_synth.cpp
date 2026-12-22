@@ -788,6 +788,66 @@ TEST_CASE("Crash: a hit rocks it on its stand, more at the edge, and the sound s
     }
 }
 
+TEST_CASE("Cymbal: its Sound and Tone outputs add up to the whole cymbal; the Tone is the low modes") {
+    for (float cascade : {0.0f, 0.3f}) {
+        INFO("cascade ", cascade);
+        auto play = [&](bool sound, bool tone) {
+            Plain plain(NodeType::Cymbal);
+            plain.patch.set(plain.body, param::cymbal::Cascade, cascade);
+            plain.patch.set(plain.body, param::cymbal::WashDecay, 30.0f);
+            plain.patch.links.erase(std::remove_if(plain.patch.links.begin(), plain.patch.links.end(),
+                                                   [&](const PatchLink& l) { return l.to == plain.output; }),
+                                    plain.patch.links.end());
+            if (sound)
+                plain.link(plain.body, 0, plain.output);
+            if (tone)
+                plain.link(plain.body, 1, plain.output);
+            Player player(plain.patch);
+            player.params.controls.position = 0.8f;
+            return player.hit(0.9f, 1.0);
+        };
+        const Signal whole = play(true, true), wash = play(true, false), tone = play(false, true);
+        float most = 0.0f;
+        for (std::size_t i = 0; i < whole.size(); ++i)
+            most = std::max(most, std::abs(whole[i] - wash[i] - tone[i]));
+        MESSAGE("cascade ", cascade, ": brightness of the tone ", brightness(tone), ", of the wash ", brightness(wash));
+        CHECK(most < 1e-4f * peak(whole));
+        CHECK(rms(tone, 0.0, 1.0) > 0.0);
+        CHECK(brightness(tone) < 0.5 * brightness(wash)); // below 8 times the pitch (200 Hz) .. above
+        CHECK(brightness(tone) < 1600.0);
+    }
+}
+
+TEST_CASE("Hi-hat and crashes: the cymbal's tone has an Output of its own; turned off, the crash and sizzle stay") {
+    for (const SynthPatch& patch : {makeHiHat(), makeThinCrash(), makeMediumCrash()}) {
+        INFO(patch.name);
+        std::uint16_t main = 0, tone = 0;
+        for (const PatchNode& n : patch.nodes)
+            if (n.type == NodeType::Output)
+                (std::any_of(patch.links.begin(), patch.links.end(),
+                             [&](const PatchLink& l) { return l.to == n.id && l.fromOutput == 1 && patch.findNode(l.from)->type == NodeType::Cymbal; })
+                     ? tone : main) = n.id;
+        REQUIRE(main != 0);
+        REQUIRE(tone != 0);
+        CHECK(patch.get(tone, param::output::Level) == doctest::Approx(patch.get(main, param::output::Level) - 6.0f));
+        auto hit = [&](float toneLevel, float washLevel) {
+            SynthPatch p = patch;
+            p.set(tone, param::output::Level, toneLevel);
+            p.set(main, param::output::Level, washLevel);
+            Player player(p);
+            player.params.controls.position = 0.9f;
+            return player.hit(0.8f, 2.5);
+        };
+        const float level = patch.get(main, param::output::Level), toneLevel = patch.get(tone, param::output::Level);
+        const Signal both = hit(toneLevel, level), washOnly = hit(-60.0f, level), toneOnly = hit(toneLevel, -60.0f);
+        MESSAGE(patch.name, ": rms of the tone / the rest, 0-0.5 s ", rms(toneOnly, 0.0, 0.5) / rms(washOnly, 0.0, 0.5), ", 1-1.5 s ",
+                rms(toneOnly, 1.0, 1.5) / rms(washOnly, 1.0, 1.5), ", 2-2.5 s ", rms(toneOnly, 2.0, 2.5) / rms(washOnly, 2.0, 2.5));
+        CHECK(rms(washOnly, 0.0, 0.5) > 0.8 * rms(both, 0.0, 0.5)); // the crash is nearly all of it
+        CHECK(rms(toneOnly, 0.0, 0.5) > 0.0);
+        CHECK(brightness(toneOnly) < 0.5 * brightness(washOnly));
+    }
+}
+
 TEST_CASE("Any settings stay stable") {
     std::mt19937 random(1);
     std::uniform_real_distribution<float> unit(0.0f, 1.0f);

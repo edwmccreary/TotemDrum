@@ -37,14 +37,30 @@ int nodeOrder(NodeType type) {
     }
 }
 
-void addNode(ParameterPage& page, const PatchNode& node) {
+// What the node is called on the pages: an Output that hears something other than a plain Sound
+// output (a cymbal's Tone) is called after it, so two Outputs can be told apart.
+std::string nodeName(const SynthPatch& patch, const PatchNode& node) {
+    const NodeInfo& info = nodeInfo(node.type);
+    if (node.type == NodeType::Output)
+        for (const PatchLink& l : patch.links)
+            if (l.to == node.id)
+                if (const PatchNode* from = patch.findNode(l.from)) {
+                    const auto outputs = nodeInfo(from->type).outputs;
+                    if (l.fromOutput < outputs.size() && std::string(outputs[l.fromOutput].name) != "Sound")
+                        return outputs[l.fromOutput].name;
+                    break;
+                }
+    return info.name;
+}
+
+void addNode(ParameterPage& page, const SynthPatch& patch, const PatchNode& node) {
     const NodeInfo& info = nodeInfo(node.type);
     for (std::size_t p = 0; p < info.params.size(); ++p) {
         LevelTarget t;
         t.kind = LevelTarget::Kind::Node;
         t.node = node.id;
         t.param = static_cast<std::uint8_t>(p);
-        std::string name = std::string(info.name) + "\n" + info.params[p].name;
+        std::string name = nodeName(patch, node) + "\n" + info.params[p].name;
         std::replace(name.begin(), name.end(), ' ', '\n'); // one word a line: larger on the display
         page.push_back({name, t});
     }
@@ -78,10 +94,14 @@ std::vector<ParameterPage> parameterPages(const SynthPatch* patch) {
             nodes.push_back(&n);
     std::stable_sort(nodes.begin(), nodes.end(),
                      [](const PatchNode* a, const PatchNode* b) { return nodeOrder(a->type) < nodeOrder(b->type); });
+    // The Outputs first: their place is on the first page, with the pad's own level.
+    std::stable_partition(nodes.begin(), nodes.end(), [](const PatchNode* n) { return n->type == NodeType::Output; });
 
     // Each node on one page: the first with room for it, else a new one. If that leaves a node
-    // out, again, trying the first page (after the pad's own settings) before a new one.
-    auto pack = [&nodes](std::vector<ParameterPage> laid, bool firstPageSooner, bool& all) {
+    // out, again, trying the first page (after the pad's own settings) before a new one; and if
+    // that still does, the room page too.
+    auto pack = [&nodes, patch](std::vector<ParameterPage> laid, int sooner, bool& all) {
+        const bool firstPageSooner = sooner >= 1, roomPageSooner = sooner >= 2;
         all = true;
         for (const PatchNode* n : nodes) {
             const std::size_t count = nodeInfo(n->type).params.size();
@@ -94,6 +114,8 @@ std::vector<ParameterPage> parameterPages(const SynthPatch* patch) {
                     page = &laid[i];
             if (page == nullptr && firstPageSooner && fits(laid[0]))
                 page = &laid[0];
+            if (page == nullptr && roomPageSooner && fits(laid[1]))
+                page = &laid[1];
             if (page == nullptr) {
                 if (laid.size() == kMaxParameterPages) {
                     all = false; // no more pad buttons
@@ -101,14 +123,14 @@ std::vector<ParameterPage> parameterPages(const SynthPatch* patch) {
                 }
                 page = &laid.emplace_back();
             }
-            addNode(*page, *n);
+            addNode(*page, *patch, *n);
         }
         return laid;
     };
     bool all = false;
-    auto laid = pack(pages, false, all);
-    if (!all)
-        laid = pack(pages, true, all);
+    auto laid = pack(pages, 0, all);
+    for (int sooner = 1; !all && sooner <= 2; ++sooner)
+        laid = pack(pages, sooner, all);
     return laid;
 }
 

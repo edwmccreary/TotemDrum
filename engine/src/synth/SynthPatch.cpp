@@ -18,6 +18,9 @@ constexpr OutputInfo kValueOut[] = {{"Value", PortKind::Control}};
 constexpr OutputInfo kContactOut[] = {{"Contact", PortKind::Contact}};
 constexpr OutputInfo kSoundOut[] = {{"Sound", PortKind::Sound}};
 constexpr OutputInfo kHeadOut[] = {{"Sound", PortKind::Sound}, {"Air", PortKind::Sound}};
+// A cymbal's Tone is its low modes (below 8 times its pitch), which ring as notes; Sound is the rest:
+// the wash, the crash and the sizzle. Together they are the whole cymbal.
+constexpr OutputInfo kCymbalOut[] = {{"Sound", PortKind::Sound}, {"Tone", PortKind::Sound}};
 constexpr OutputInfo kPedalOut[] = {{"Down", PortKind::Control}};
 constexpr OutputInfo kScrapeOut[] = {{"Amount", PortKind::Control}, {"Position", PortKind::Control}};
 // Clash: the force where they touch, in newtons, one block late. Linked to a Rattle it is the
@@ -134,7 +137,7 @@ const NodeInfo kNodes[] = {
     {"Scraper", kScraperParams, kScraperOut},
     {"Head", kHeadParams, kHeadOut, false, true, true},
     {"Bar", kBarParams, kHeadOut, false, true, true},
-    {"Cymbal", kCymbalParams, kSoundOut, false, true, false},
+    {"Cymbal", kCymbalParams, kCymbalOut, false, true, false},
     {"Tube", kTubeParams, kSoundOut, false, false, true},
     {"Noise", kNoiseParams, kSoundOut, true},
     {"Rattle", kRattleParams, kSoundOut, false, false, true},
