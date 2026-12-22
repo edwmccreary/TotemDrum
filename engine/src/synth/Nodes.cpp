@@ -592,6 +592,9 @@ float Stop::push(int frame, float free, float compliance) noexcept {
 
 void Scraper::silence() noexcept {
     touching_ = false;
+    fresh_ = true;
+    slip_.fill(0.0f);
+    sound[1].fill(0.0f);
     drag_ = phase_ = 0.0f;
     low1_ = low2_ = dcIn_ = dcOut_ = 0.0f;
     force_.fill(0.0f);
@@ -608,6 +611,12 @@ void Scraper::adopt(const Node& node) noexcept {
     dcIn_ = o.dcIn_;
     dcOut_ = o.dcOut_;
     random_ = o.random_;
+    lastFree_ = o.lastFree_;
+    fresh_ = o.fresh_;
+    slip_ = o.slip_;
+    stretch_ = o.stretch_;
+    tipSpeed_ = o.tipSpeed_;
+    stuck_ = o.stuck_;
 }
 
 void Scraper::settingsChanged(const Context& c) noexcept {
@@ -620,6 +629,7 @@ void Scraper::settingsChanged(const Context& c) noexcept {
     const double cutoff = std::min(400.0 * std::pow(45.0, setting(param::scraper::Hardness)), 0.9 * nyquist);
     sharp_ = static_cast<float>(1.0 - std::exp(-2.0 * kPi * cutoff / c.sampleRate));
     makeUp_ = static_cast<float>(std::pow(nyquist / cutoff, 0.25));
+    tipSpring_ = kSoftTip * std::pow(kHardTip / kSoftTip, setting(param::scraper::Hardness));
     dcKeep_ = static_cast<float>(1.0 - 2.0 * kPi * kDcHz / c.sampleRate);
 }
 
@@ -634,8 +644,11 @@ float Scraper::nextSpacing() noexcept {
 }
 
 void Scraper::process(const Context& c) noexcept {
+    sound[1] = slip_; // output 1: Slip
+    slip_.fill(0.0f);
     const float level = setting(param::scraper::Level);
-    const float target = level > 0.0f ? setting(param::scraper::Drag) : 0.0f;
+    const bool grips = setting(param::scraper::Grip) > 0.0f;
+    const float target = level > 0.0f || grips ? setting(param::scraper::Drag) : 0.0f;
     const float grain = setting(param::scraper::Grain);
     const float ridges = setting(param::scraper::Ridges);
     // The force's mean square is grains per sample times the knocks' mean square. A knock is as
@@ -645,6 +658,7 @@ void Scraper::process(const Context& c) noexcept {
     bool moving = false;
     for (std::size_t i = 0; i < static_cast<std::size_t>(c.frames); ++i) {
         drag_ += follow_ * (target - drag_);
+        drags_[i] = drag_;
         float knock = 0.0f;
         if (drag_ > kStill) {
             moving = true;
@@ -670,8 +684,61 @@ void Scraper::process(const Context& c) noexcept {
     if (!moving) {
         low1_ = low2_ = dcIn_ = dcOut_ = 0.0f; // nothing left of the last knock
         drag_ = 0.0f;
+        fresh_ = true;
     }
     touching_ = moving;
+}
+
+float Scraper::push(int frame, float free, float compliance) noexcept {
+    const auto i = static_cast<std::size_t>(frame);
+    float force = force_[i];
+    if (setting(param::scraper::Grip) > 0.0f && drags_[i] > kStill) {
+        const float f = friction(drags_[i], free, compliance);
+        slip_[i] = f;
+        force += f;
+    }
+    return force;
+}
+
+// The friction this sample, pushing the surface: the spring's pull while the tip holds, the
+// sliding friction while it slips.
+float Scraper::friction(float drag, float free, float /*compliance*/) noexcept {
+    if (fresh_) {
+        fresh_ = false;
+        lastFree_ = free;
+        stretch_ = tipSpeed_ = 0.0f;
+        stuck_ = true;
+    }
+    const float surface = (free - lastFree_) / dt_; // how fast it moves without this push
+    lastFree_ = free;
+    // Pressing as firmly as it drags: what it holds fades in and out with the drag, so the surface
+    // isn't let go of with a jolt when the finger stops.
+    const float hold = kHold * setting(param::scraper::Grip) * std::sqrt(drag);
+    const float finger = kDragSpeed * drag;
+    if (stuck_) {
+        // The tip moves with the surface (`free` already has the earlier pushes in it); the finger
+        // runs on, stretching the spring. A fingertip is soft enough next to the body that this
+        // needs no solving together with it: a push of 1 N moves even a light skin far less in
+        // one sample than it stretches the spring.
+        stretch_ += (finger - surface) * dt_;
+        const float pull = tipSpring_ * stretch_;
+        if (std::abs(pull) <= hold)
+            return pull;
+        stuck_ = false; // too much: it slips
+        tipSpeed_ = surface;
+    }
+    // Sliding at w over the surface: the friction holds it back and drags the surface along.
+    const float w = tipSpeed_ - surface;
+    const float direction = w != 0.0f ? std::copysign(1.0f, w) : std::copysign(1.0f, stretch_);
+    const float rubbing = direction * hold * (kSliding + (1.0f - kSliding) / (1.0f + std::abs(w) / kSlipSpeed));
+    tipSpeed_ += (tipSpring_ * stretch_ - rubbing) / kTipMass * dt_;
+    stretch_ += (finger - tipSpeed_) * dt_;
+    const float now = tipSpeed_ - surface;
+    if (now * direction <= 0.0f && std::abs(tipSpring_ * stretch_) <= hold) { // it has come to rest on the surface
+        stuck_ = true;
+        tipSpeed_ = surface;
+    }
+    return rubbing;
 }
 
 // --- Output -------------------------------------------------------------------------------------

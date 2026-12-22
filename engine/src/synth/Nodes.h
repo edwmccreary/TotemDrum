@@ -99,6 +99,8 @@ public:
     virtual float push(int /*frame*/, float /*free*/, float /*compliance*/) noexcept { return 0.0f; }
     // How firmly it dampens the body, 0..1.
     virtual float dampingAmount() const noexcept { return 0.0f; }
+    // It may push steadily, holding the body bent (see ModalBody's steady offset).
+    virtual bool holds() const noexcept { return false; }
 
     float position() const noexcept { return position_; }
     float width() const noexcept { return width_; }
@@ -335,9 +337,26 @@ private:
 // Ridges spaces the grains evenly, as the grooves on a cymbal: then the knocks make a pitch that
 // rises with the speed.
 // The knocks don't depend on how the surface moves, so they are worked out before the body runs.
+//
+// Grip: stick-slip. The tip of the finger (or stick) is a small weight on a spring, as stiff as
+// Hardness says (a soft thumb .. a stick), dragged along at kDragSpeed. While the friction holds,
+// the tip stays on the surface and the spring stretches, pulling the surface along; once the pull
+// is more than the friction can hold (kHold at Grip 1), the tip slips. Sliding, the friction is
+// weaker the faster it goes (kSliding of what it holds, halfway there at kSlipSpeed), so the tip
+// shoots forward until it comes to rest on the surface again, and sticks. Over and over: a
+// stutter (a soft thumb dragged slowly: a tambourine's thumb roll), a squeak (faster, or harder),
+// or, as the surface swings back and forth under it, a tone at the body's own pitch (a bow).
+// (The stick-slip squeal of a rigid bow hair locking onto a string is the limit of a very stiff tip.)
 class Scraper final : public Toucher {
 public:
     static constexpr float kForce = 1.0f;      // N (rms) at Level 1, dragged as fast as it goes
+    static constexpr float kHold = 3.0f;       // N the friction holds at most, Grip 1, the fastest drag
+    static constexpr float kDragSpeed = 0.3f;  // m/s, the fastest drag
+    static constexpr float kSliding = 0.4f;    // friction sliding fast / holding
+    static constexpr float kSlipSpeed = 0.05f; // m/s
+    static constexpr float kTipMass = 0.002f;  // kg
+    static constexpr float kSoftTip = 300.0f;   // N/m at Hardness 0 (a thumb)...
+    static constexpr float kHardTip = 30000.0f; // ...and at 1 (a stick)
     static constexpr float kStill = 1e-4f;     // Drag below this: not moving
     static constexpr double kDragSeconds = 0.008; // a change of Drag is followed this smoothly
 
@@ -345,8 +364,9 @@ public:
     void silence() noexcept override;
     void adopt(const Node& old) noexcept override;
     bool sounding() const noexcept override { return drag_ > kStill || setting(param::scraper::Drag) > kStill; }
+    bool holds() const noexcept override { return setting(param::scraper::Grip) > 0.0f; }
     bool touching() const noexcept override { return touching_; }
-    float push(int frame, float, float) noexcept override { return force_[static_cast<std::size_t>(frame)]; }
+    float push(int frame, float free, float compliance) noexcept override;
 
 protected:
     void settingsChanged(const Context& c) noexcept override;
@@ -355,8 +375,17 @@ protected:
 private:
     float nextSpacing() noexcept; // until the next grain, in average spacings
     float random() noexcept;      // -1..1
+    float friction(float drag, float free, float compliance) noexcept;
 
     std::array<float, kBlock> force_{}; // N, this block's knocks
+    std::array<float, kBlock> drags_{}; // Drag, sample by sample
+    std::array<float, kBlock> slip_{};  // N, the friction while the body runs: Slip in the next block
+    float lastFree_ = 0.0f;
+    bool fresh_ = true;    // no friction since it last stopped
+    float tipSpring_ = kSoftTip; // N/m
+    float stretch_ = 0.0f; // m the spring is stretched: + pulls the tip and the surface forward
+    float tipSpeed_ = 0.0f; // m/s, while it slides
+    bool stuck_ = true;
     bool touching_ = false;
     float drag_ = 0.0f;     // Drag, followed smoothly
     float follow_ = 0.0f;   // share of the way per sample
@@ -376,6 +405,7 @@ private:
 // down, unless that is gentle enough for them to grip their pins, so they slide, clash together
 // and hit the ends of their slot. Every clash rings both discs (two tones each, a little different
 // for every disc) and adds a short scrape of noise; a disc lying against something rings shorter.
+// Sound linked into it is a force in newtons on the frame: a Scraper's Slip shakes it.
 class Jingles final : public Node {
 public:
     static constexpr int kModes = 2; // per disc

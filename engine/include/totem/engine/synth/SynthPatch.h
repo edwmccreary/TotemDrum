@@ -16,6 +16,7 @@ namespace totem {
 //   Trigger  a strike sets something off        (Strike -> Striker, Noise, Envelope)
 //   Control  a changing value moves a setting   (Finger position -> any setting of any node)
 //   Trigger  also Strike -> Jingles: the hit jolts the tambourine's frame
+//   Sound    also into Jingles: a force in newtons that shakes the frame (a Scraper's Slip)
 //   Contact  something touches something        (Striker, Muting Hand, Force Input, Stop, Scraper -> Head, Bar, Cymbal)
 //   Sound    audio                              (Head -> Tube -> Output)
 // Links may not form a circle.
@@ -150,7 +151,11 @@ namespace pedal { enum { Zone }; }
 //   Hardness  how sharp each knock is: soft and dull .. hard and bright
 //   Width     of the touching part: a wide one can't excite waves narrower than itself
 //   Ridges    0 = grit at random, 1 = evenly spaced ridges (a pitched zip, as on a lathed cymbal)
-namespace scraper { enum { Drag, Position, Level, Grain, Hardness, Width, Ridges }; }
+//   Grip      0 = it slides smoothly (grit only); higher, it sticks to the surface, drags it along
+//             until it pulls back, slips, and sticks again: at the body's own pitch, a moan, a squeal,
+//             the held tone of a bow. Its Slip output is the friction force in newtons (one block
+//             late): linked to Jingles, the slips shake them (a tambourine's thumb roll)
+namespace scraper { enum { Drag, Position, Level, Grain, Hardness, Width, Ridges, Grip }; }
 namespace body { enum { Pitch, Decay, HighDamping, Weight, Centre, Overtones, Tension, Glide }; } // Head, Bar, Cymbal
 // A Cymbal's own settings after the shared five. Both make a hard hit less bell-like (experiments):
 //   Cascade   energy leaks from the low modes into the high ones as noise, the faster the harder it rings

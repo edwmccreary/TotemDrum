@@ -68,7 +68,8 @@ dragged along the strip act on the calculation itself, so they change the sound 
   each, near `Tone`, a little different for every disc, ringing for about `Ring`) and adds a short scrape of noise. A
   disc lying against something rings shorter. A strike throws the frame at `Jolt`. `Choke` is fingers holding the
   jingles: they hardly move and ring short. Side motion wakes a pad that has gone quiet, and `DrumMachine` sends a
-  tambourine's side motion whether it was struck or not (and shows that pad on the main screen).
+  tambourine's side motion whether it was struck or not (and shows that pad on the main screen). Sound linked into
+  Jingles is a force in newtons on the frame: a Scraper's `Slip` linked there shakes it.
 * **Scrape** is a finger pressed on the strip and dragged along it: `Amount` (0 = not moving .. 1 = as fast and firm as
   it goes) and `Position` (where that finger is). Like every input it can be linked to any setting.
 * **Scraper** is something dragged over the body: a fingertip, a stick, a brush. The surface is rough, so it is knocked
@@ -78,8 +79,16 @@ dragged along the strip act on the calculation itself, so they change the sound 
   hiss); `Hardness` how sharp each knock is; `Width` the touching part (a wide one can't push waves narrower than
   itself); `Ridges` spaces the grains evenly, as a cymbal's lathed grooves do, so the knocks make a pitch that rises
   with the speed. As it moves, the modes that move where it is are pushed: at the centre of a skin only the round ones,
-  off-centre others too. It is a model of grit: the stick-slip of a wet thumb or a bow (squeals, a bowed cymbal, a
-  tambourine's thumb roll) is still to come.
+  off-centre others too. That is grit.
+
+  `Grip` is the other way to scrape: stick-slip, a wet thumb or a bow (0: none, it slides smoothly). The fingertip is
+  springy (`Hardness`: soft as a thumb .. hard as a stick) and is dragged along. While it sticks, its spring stretches
+  and pulls the surface with it, until the pull is more than the friction holds (more `Grip`, or pressing harder, holds
+  more); then it slips, rubbing less the faster it slides, and sticks again when it has caught up. Each slip is a
+  jerk on the body. A soft tip slips 10-20 times a second (a tambourine's thumb roll), a medium one 40-60, a hard one
+  hundreds; the faster the drag, the quicker. On a bar or a skin the slips lock onto one of its modes and it sings or
+  squeals at that pitch, like a bowed marimba bar. `Level` is only the grit: at `Level` 0 and some `Grip` there is
+  stick-slip only. The force of the slips is also the `Slip` sound output (newtons), to shake something else with.
 * **Force Input** is for the electronic mallet: `Engine::process()` takes a force signal in newtons per pad.
 * A pad has one instrument that keeps ringing, and new strikes add to it.
 
@@ -98,13 +107,15 @@ corrected to what they would have been. Only the hardness that `Edge` gave the s
 | Rock kick | 22", a pillow inside, a port in the front head: a short, punchy low thump (about 55 Hz) and a beater click. The strip is where the beater lands: bottom = dead centre, top = towards the rim (the pillow lies there, so it changes little). Press the pad to bury the beater: the harder, the shorter |
 | Jazz kick | 18", open, both heads whole: higher (about 80 Hz), tonal, rings on through the front head. Off-centre brings out the head's overtones; pressing buries the beater and chokes it |
 | Snare | Stick on the top skin, wires buzzing underneath. Brighter towards the rim. Drag a finger over it for a brush sweep: a fine hiss, and the wires answer it |
-| Tambourine, Tambourine Double | 10", a skin, one or two rows of brass jingles. Move the pad side to side to shake it: gently does nothing, the faster, the more the jingles crash. Strike it to hit it: low on the strip in the middle (the skin's thump, few jingles), high by the rim (bright, more jingle). Press the pad to choke the jingles |
+| Tambourine, Tambourine Double | 10", a skin, one or two rows of brass jingles. Move the pad side to side to shake it: gently does nothing, the faster, the more the jingles crash. Strike it to hit it: low on the strip in the middle (the skin's thump, few jingles), high by the rim (bright, more jingle). Press the pad to choke the jingles. Drag a finger over it for a thumb roll: the thumb sticks and slips, and each slip shakes the jingles (the link from the Scraper's Slip to the Jingles) |
 | Headless Tambourine, Headless Double | A plastic ring with a handle and steel jingles (brighter, ringing longer). The same playing; a hit knocks the frame |
 | Hi-hat | Lowest third of the strip: the pedal. No finger: open, ringing. Finger at the top of the third: half open, sizzling. Lower: closed, a short "tsk", tighter the lower. Land quickly on it: the "chick". Above it: the stick, from the bell to the edge. Dragged above the pedal: the stick's tip over the grooves, a metallic zip that rises with the speed |
 
 Every instrument scrapes when a finger is dragged over it; the others quietly: the dayan (smooth patch, rougher
 skin), the tambourines (a thumb on the skin; a fingernail on the headless ones' plastic ring), the marimba (smooth
-rosewood) and the kicks (a felt beater, hardly anything). Each one's Scraper `Level` sets how much.
+rosewood) and the kicks (a felt beater, hardly anything). Each one's Scraper `Level` sets how much. Most also stick
+and slip a little (`Grip`): the marimba most (a bar that sings at its own pitch when dragged slowly), the bayan, the
+hand drum and the headless tambourines' ring less, the dayan and hi-hat a touch; the snare and kicks not at all.
 
 These are calculated, not copied from recordings: change them by ear.
 
@@ -175,7 +186,8 @@ be heard while the instrument rings.
 marimba, and 6.7% with closed hi-hats (the most work: the cymbals touch all the time). The kicks were measured on
 the desktop PC: about 9-10% (rock) and 8% (jazz) for 8 pads; tambourines shaken all the time on the desktop: 7-9%
 with one row of jingles, 11-14% with two. All 8 pads scraped all the time, as fast as it goes, add about 3-5% (desktop
-PC): the hand drum, tabla and snare 7-8%, the kicks 11-12%, the hi-hat 12%, the tambourines 7-17%, the marimba 2%.
+PC): the hand drum, tabla and snare 8-10%, the kicks 11-13%, the hi-hat 13%, the tambourines 7-19%, the marimba 2.5%
+(with stick-slip).
 Each instrument also gets a `NAME - scraped.wav` demo: dragged slowly, then faster; swept as a brush; dragged over a hit.
 
 ## Stages
@@ -186,5 +198,4 @@ Each instrument also gets a `NAME - scraped.wav` demo: dragged slowly, then fast
 4. Hi-hat and kicks (rock and jazz): **done.** Crash: next.
 5. The node editor on the touch display.
 
-Scraping (a finger dragged along a pressed pad): grit **done** on every instrument. Stick-slip (squeals, bowing, a
-tambourine's thumb roll) after listening to it.
+Scraping (a finger dragged along a pressed pad): grit and stick-slip **done** on every instrument.

@@ -28,6 +28,9 @@ constexpr float kChokeSeconds = 0.015f;   // and one held by the fingers, at ful
 constexpr float kSecondTone = 0.6f;       // the second tone rings this much shorter
 constexpr float kScrape = 0.08f;          // noise per m/s of clash
 constexpr float kScrapeSeconds = 0.003f;
+// kg: a force linked in (newtons) shakes the frame as if it were this heavy. Lighter than the
+// tambourine (about 0.3 kg): the hand holding it lets it give, and the push lands on the skin.
+constexpr float kFrameMass = 0.075f;
 
 float randomValue(std::uint32_t& state) noexcept { // -1..1
     state ^= state << 13;
@@ -178,7 +181,8 @@ void Jingles::process(const Context& c) noexcept {
     for (std::size_t i = 0; i < frames; ++i) {
         // The frame, following the hand.
         hand_ += handStep;
-        const float a = w * w * (hand_ - frame_) - 2.0f * w * speed_;
+        // A force linked in (a thumb sticking and slipping on the skin) shakes it too.
+        const float a = w * w * (hand_ - frame_) - 2.0f * w * speed_ + in_[i] / kFrameMass;
         speed_ += a * dt_;
         frame_ += speed_ * dt_;
         if (std::abs(a) > std::abs(acceleration_))

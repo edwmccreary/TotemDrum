@@ -397,7 +397,10 @@ void ModalBody::process(const Context& ctx) noexcept {
         runFree(ctx);
     if (nonlinear_ && !std::isfinite(re_[0] + im_[0])) // never expected: rather silence than noise
         silence();
-    if (pressed_)
+    bool holding = pressed_;
+    for (const Contact& c : contacts_)
+        holding = holding || c.toucher->holds();
+    if (holding)
         blockSteady(ctx);
 }
 

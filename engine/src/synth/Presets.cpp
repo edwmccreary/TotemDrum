@@ -23,11 +23,14 @@ struct Builder {
     // What dragging a finger over this instrument's surface is like (see param::scraper).
     struct Scraping {
         float level, grain, hardness, width, ridges = 0.0f;
+        float grip = 0.0f; // stick-slip
     };
-    // A Scrape node, for links, and a Scraper on `body` that it drags. Returns the Scrape node.
+    // A Scrape node, for links, and a Scraper on `body` that it drags. Returns the Scrape node; the
+    // Scraper is the next one.
     std::uint16_t scrape(std::uint16_t body, const Scraping& s, float x = 0.3f, float y = 0.95f) {
         const auto finger = add(NodeType::Scrape, 0.05f, 1.0f);
         const auto scraper = add(NodeType::Scraper, x, y);
+        patch.set(scraper, param::scraper::Grip, s.grip);
         patch.set(scraper, param::scraper::Position, 0.0f); // all of it comes from the finger
         patch.set(scraper, param::scraper::Level, s.level);
         patch.set(scraper, param::scraper::Grain, s.grain);
@@ -94,7 +97,8 @@ SynthPatch makeHandDrum() {
     b.link(head, 1, shell);
     b.link(shell, 0, output, 0, 2.0f);
     b.link(slap, 0, output, 0, 0.7f);
-    b.scrape(head, {.level = 0.5f, .grain = 1200.0f, .hardness = 0.4f, .width = 0.05f}); // a fingertip on goatskin
+    // A fingertip on goatskin; dragged slowly, a moist thumb catches and moans.
+    b.scrape(head, {.level = 0.5f, .grain = 1200.0f, .hardness = 0.4f, .width = 0.05f, .grip = 0.3f});
     return p;
 }
 
@@ -152,7 +156,7 @@ SynthPatch makeTablaDayan() {
     b.link(side, 0, head, param::body::Decay, 0.3f);
     b.link(head, 0, output);
     b.link(click, 0, output, 0, 0.25f);
-    b.scrape(head, {.level = 0.35f, .grain = 1800.0f, .hardness = 0.45f, .width = 0.03f});
+    b.scrape(head, {.level = 0.35f, .grain = 1800.0f, .hardness = 0.45f, .width = 0.03f, .grip = 0.15f});
     return p;
 }
 
@@ -214,7 +218,7 @@ SynthPatch makeTablaBayan() {
     b.link(slap, 0, output, 0, 0.3f);
     // The heel of the hand slid across the skin presses it and bends the pitch up, as the
     // player's gliding Ghe does: about 3 semitones at the fastest (set the link to 0 for none).
-    const auto heel = b.scrape(head, {.level = 0.35f, .grain = 1000.0f, .hardness = 0.35f, .width = 0.1f});
+    const auto heel = b.scrape(head, {.level = 0.35f, .grain = 1000.0f, .hardness = 0.35f, .width = 0.1f, .grip = 0.4f});
     b.link(heel, 0, head, param::body::Pitch, 0.047f);
     return p;
 }
@@ -467,10 +471,13 @@ SynthPatch makeTambourine(const TambourineKind& k) {
     b.link(hand, 0, body);
     b.link(body, 0, output, 0, k.bodyLevel);
     b.link(jingles, 0, output);
-    if (k.head) // a thumb rubbed over the skin
-        b.scrape(body, {.level = 0.4f, .grain = 1500.0f, .hardness = 0.5f, .width = 0.05f});
-    else // a fingernail over the moulded plastic ring: coarser, a little ridged
-        b.scrape(body, {.level = 0.3f, .grain = 800.0f, .hardness = 0.7f, .width = 0.03f, .ridges = 0.3f});
+    // The thumb roll: a thumb pushed over the skin sticks and slips, and every slip jerks the frame,
+    // so the jingles keep rattling. Headless: a fingernail over the moulded plastic ring, coarser,
+    // a little ridged, catching less.
+    const auto thumb = k.head ? b.scrape(body, {.level = 0.4f, .grain = 1500.0f, .hardness = 0.0f, .width = 0.05f, .grip = 0.6f})
+                              : b.scrape(body, {.level = 0.3f, .grain = 800.0f, .hardness = 0.7f, .width = 0.03f, .ridges = 0.3f,
+                                                .grip = 0.2f});
+    b.link(static_cast<std::uint16_t>(thumb + 1), 1, jingles); // the Scraper's Slip shakes the frame
     return p;
 }
 } // namespace
@@ -568,7 +575,7 @@ SynthPatch makeHiHat() {
     b.link(wash, 0, output, 0, 1.0f);
     b.link(sizzle, 0, output, 0, 0.0075f); // the clash is in newtons; as quiet as the cymbal is made
     // The stick's tip dragged over the lathed grooves: a metallic zip that rises with the speed.
-    b.scrape(top, {.level = 0.5f, .grain = 2500.0f, .hardness = 0.85f, .width = 0.02f, .ridges = 0.6f});
+    b.scrape(top, {.level = 0.5f, .grain = 2500.0f, .hardness = 0.85f, .width = 0.02f, .ridges = 0.6f, .grip = 0.2f});
     return p;
 }
 
@@ -613,7 +620,8 @@ SynthPatch makeMarimba() {
     b.link(bar, 0, output);
     b.link(bar, 1, tube);
     b.link(tube, 0, output, 0, 0.12f);
-    b.scrape(bar, {.level = 0.2f, .grain = 700.0f, .hardness = 0.5f, .width = 0.03f}); // smooth rosewood: quiet
+    // Smooth rosewood: hardly any grit, but a gripping finger (or a bow) sets it singing.
+    b.scrape(bar, {.level = 0.2f, .grain = 700.0f, .hardness = 0.5f, .width = 0.03f, .grip = 0.5f});
     return p;
 }
 

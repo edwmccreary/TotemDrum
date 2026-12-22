@@ -23,6 +23,7 @@ constexpr OutputInfo kScrapeOut[] = {{"Amount", PortKind::Control}, {"Position",
 // Clash: the force where they touch, in newtons, one block late. Linked to a Rattle it is the
 // sizzle of two cymbals beating against each other.
 constexpr OutputInfo kStopOut[] = {{"Contact", PortKind::Contact}, {"Clash", PortKind::Sound}};
+constexpr OutputInfo kScraperOut[] = {{"Contact", PortKind::Contact}, {"Slip", PortKind::Sound}};
 
 constexpr ParamInfo kLfoParams[] = {{"Rate", "Hz", 0.05f, 30.0f, 5.0f, kLog}};
 constexpr ParamInfo kEnvelopeParams[] = {{"Attack", "ms", 0.1f, 2000.0f, 1.0f, kLog},
@@ -55,7 +56,8 @@ constexpr ParamInfo kScraperParams[] = {{"Drag", "", 0.0f, 1.0f, 0.0f, kLinear},
                                         {"Grain", "/s", 20.0f, 8000.0f, 1500.0f, kLog},
                                         {"Hardness", "", 0.0f, 1.0f, 0.5f, kLinear},
                                         {"Width", "", 0.0f, 0.6f, 0.05f, kLinear},
-                                        {"Ridges", "", 0.0f, 1.0f, 0.0f, kLinear}};
+                                        {"Ridges", "", 0.0f, 1.0f, 0.0f, kLinear},
+                                        {"Grip", "", 0.0f, 1.0f, 0.0f, kLinear}};
 constexpr ParamInfo kHeadParams[] = {{"Pitch", "Hz", 30.0f, 1200.0f, 110.0f, kLog},
                                      {"Decay", "s", 0.05f, 20.0f, 1.0f, kLog},
                                      {"High damping", "", 0.0f, 1.0f, 0.5f, kLinear},
@@ -122,14 +124,14 @@ const NodeInfo kNodes[] = {
     {"Muting Hand", kHandParams, kContactOut},
     {"Force Input", kForceParams, kContactOut},
     {"Stop", kStopParams, kStopOut},
-    {"Scraper", kScraperParams, kContactOut},
+    {"Scraper", kScraperParams, kScraperOut},
     {"Head", kHeadParams, kHeadOut, false, true, true},
     {"Bar", kBarParams, kHeadOut, false, true, true},
     {"Cymbal", kCymbalParams, kSoundOut, false, true, false},
     {"Tube", kTubeParams, kSoundOut, false, false, true},
     {"Noise", kNoiseParams, kSoundOut, true},
     {"Rattle", kRattleParams, kSoundOut, false, false, true},
-    {"Jingles", kJinglesParams, kSoundOut, true},
+    {"Jingles", kJinglesParams, kSoundOut, true, false, true},
     {"Filter", kFilterParams, kSoundOut, false, false, true},
     {"Drive", kDriveParams, kSoundOut, false, false, true},
     {"Output", kOutputParams, {}, false, false, true},

@@ -96,6 +96,37 @@ std::uint16_t scraperOf(const SynthPatch& patch) {
     return n->id;
 }
 
+// Without stick-slip: the grit alone.
+SynthPatch gritOnly(SynthPatch patch) {
+    patch.set(scraperOf(patch), param::scraper::Grip, 0.0f);
+    return patch;
+}
+
+// Without grit: the stick-slip alone.
+SynthPatch slipOnly(SynthPatch patch, float grip = 1.0f) {
+    patch.set(scraperOf(patch), param::scraper::Level, 0.0f);
+    patch.set(scraperOf(patch), param::scraper::Grip, grip);
+    return patch;
+}
+
+double mean(const Signal& s) {
+    double sum = 0.0;
+    for (float x : s)
+        sum += x;
+    return sum / static_cast<double>(std::max<std::size_t>(1, s.size()));
+}
+
+// The strongest frequency between lo and hi Hz.
+double strongest(const Signal& s, double lo, double hi) {
+    double best = 0.0, at = lo;
+    for (double hz = lo; hz < hi; hz *= 1.005)
+        if (const double a = levelAt(s, hz); a > best) {
+            best = a;
+            at = hz;
+        }
+    return at;
+}
+
 SynthPatch allPresets(int i) {
     switch (i) {
     case 0: return makeHandDrum();
@@ -188,7 +219,7 @@ TEST_CASE("Scraping: every instrument has a Scrape input and a Scraper on its bo
 }
 
 TEST_CASE("Scraping: a finger dragged over a hand drum makes a sound, without a strike") {
-    Player player(makeHandDrum());
+    Player player(gritOnly(makeHandDrum()));
     const Signal still = player.scrape(0.0f, 0.3f);
     const Signal gentle = player.scrape(0.2f, 0.3f);
     const Signal fast = player.scrape(1.0f, 0.3f);
@@ -219,7 +250,7 @@ TEST_CASE("Scraping: Level 0 is silent, and other instruments can be set not to 
 TEST_CASE("Scraping: where it scrapes decides which modes ring") {
     // At the centre of a skin only its round modes move, so the first one with a nodal line across
     // it (1.59 times the pitch) can't be pushed there; off-centre it rings.
-    SynthPatch patch = makeHandDrum();
+    SynthPatch patch = gritOnly(makeHandDrum());
     patch.set(patch.findType(NodeType::Head)->id, param::body::Tension, 0.0f); // its pitch stays put
     Player centre(patch), aside(patch);
     const double hz = 160.0 * 3.8317 / 2.4048;
@@ -230,7 +261,7 @@ TEST_CASE("Scraping: where it scrapes decides which modes ring") {
 }
 
 TEST_CASE("Scraping: harder is brighter, coarser grit is fewer, louder ticks") {
-    SynthPatch soft = makeHandDrum(), hard = makeHandDrum(); // (a snare's wires would add their own buzz)
+    SynthPatch soft = gritOnly(makeHandDrum()), hard = gritOnly(makeHandDrum()); // (a snare's wires would add their own buzz)
     soft.set(scraperOf(soft), param::scraper::Hardness, 0.0f);
     hard.set(scraperOf(hard), param::scraper::Hardness, 1.0f);
     Player a(soft), b(hard);
@@ -246,7 +277,7 @@ TEST_CASE("Scraping: harder is brighter, coarser grit is fewer, louder ticks") {
             most = std::max(most, std::abs(x));
         return most / rms(s);
     };
-    SynthPatch coarse = makeHandDrum(), fine = makeHandDrum();
+    SynthPatch coarse = gritOnly(makeHandDrum()), fine = gritOnly(makeHandDrum());
     coarse.set(scraperOf(coarse), param::scraper::Grain, 30.0f);
     fine.set(scraperOf(fine), param::scraper::Grain, 6000.0f);
     Player c(coarse), f(fine);
@@ -258,7 +289,7 @@ TEST_CASE("Scraping: harder is brighter, coarser grit is fewer, louder ticks") {
 
 TEST_CASE("Scraping: ridges make a pitch, as fast as the ridges go by") {
     auto zip = [](float ridges, float drag) {
-        SynthPatch patch = makeHiHat();
+        SynthPatch patch = gritOnly(makeHiHat());
         const auto scraper = scraperOf(patch);
         patch.set(scraper, param::scraper::Ridges, ridges);
         patch.set(scraper, param::scraper::Grain, 1000.0f);
@@ -285,18 +316,79 @@ TEST_CASE("Scraping: the bayan's pitch bends up with the drag, unless its link i
         REQUIRE(view.bodyCount > 0);
         return view.bodies[0].pitch;
     };
-    SynthPatch bending = makeTablaBayan();
+    SynthPatch bending = gritOnly(makeTablaBayan());
     const float bent = pitchWhileScraped(bending);
     MESSAGE("bayan scraped: ", bent, " Hz (98 Hz unscraped)");
     CHECK(12.0f * std::log2(bent / 98.0f) == doctest::Approx(3.0).epsilon(0.15));
 
-    SynthPatch straight = makeTablaBayan();
+    SynthPatch straight = gritOnly(makeTablaBayan());
     const auto input = straight.findType(NodeType::Scrape)->id;
     const auto head = straight.findType(NodeType::Head)->id;
     for (PatchLink& l : straight.links)
         if (l.from == input && l.to == head)
             l.amount = 0.0f;
     CHECK(pitchWhileScraped(straight) == doctest::Approx(98.0f).epsilon(0.001));
+}
+
+TEST_CASE("Stick-slip: Grip 0 slides smoothly, Grip makes a finger catch and slip") {
+    const Signal smooth = Player(slipOnly(makeHandDrum(), 0.0f)).scrape(0.6f, 0.7f);
+    const Signal catching = Player(slipOnly(makeHandDrum(), 1.0f)).scrape(0.6f, 0.7f);
+    MESSAGE("hand drum dragged, no grit: Grip 0 ", rms(smooth), ", Grip 1 ", rms(catching), ", mean ", mean(catching));
+    CHECK(rms(smooth) == 0.0);
+    CHECK(rms(catching) > 1e-3);
+    CHECK(std::abs(mean(catching)) < 0.02 * rms(catching)); // dragging the skin aside is no sound
+}
+
+TEST_CASE("Stick-slip: the slips come quicker the faster the drag, and the harder the tip") {
+    // The friction itself, heard straight from the Scraper's Slip output (and not the skin): a
+    // sawtooth, one tooth a slip.
+    auto rate = [](float drag, float hardness) {
+        SynthPatch patch = slipOnly(makeHandDrum());
+        const auto scraper = scraperOf(patch);
+        const auto output = patch.findType(NodeType::Output)->id;
+        patch.set(scraper, param::scraper::Hardness, hardness);
+        std::erase_if(patch.links, [&](const PatchLink& l) { return l.to == output; });
+        std::string error;
+        REQUIRE(patch.connect({scraper, 1, output, 0, 0.01f}, error));
+        const Signal s = Player(patch).scrape(drag, 0.7f, 1.0);
+        return strongest(s, 5.0, 2000.0);
+    };
+    const double slow = rate(0.15f, 0.3f), fast = rate(0.8f, 0.3f), hard = rate(0.15f, 0.8f);
+    MESSAGE("slips a second: slow drag ", slow, ", fast drag ", fast, ", slow with a harder tip ", hard);
+    CHECK(fast > 1.3 * slow);
+    CHECK(hard > 1.3 * slow);
+}
+
+TEST_CASE("Stick-slip: a gripping finger sets a marimba bar singing at its own pitch, as a bow does") {
+    // (Dragged fast right at the end, it can slip out of step, as a bow pressed too lightly does.)
+    for (const float drag : {0.2f, 0.4f}) {
+        const Signal s = Player(slipOnly(makeMarimba())).scrape(drag, 0.7f, 1.0);
+        const double hz = strongest(s, 100.0, 2000.0);
+        MESSAGE("marimba bowed at ", drag, ": strongest ", hz, " Hz (pitch 261.6), rms ", rms(s));
+        CHECK(hz == doctest::Approx(261.63).epsilon(0.03));
+    }
+}
+
+TEST_CASE("Stick-slip: a thumb pushed over the tambourine's skin keeps its jingles rattling") {
+    auto jingling = [](bool linked) {
+        SynthPatch patch = makeTambourine();
+        if (!linked)
+            std::erase_if(patch.links, [&](const PatchLink& l) { return l.from == scraperOf(patch) && l.fromOutput == 1; });
+        Player player(patch);
+        player.program->watch(true);
+        player.scrape(0.3f, 0.8f, 1.0);
+        InstrumentView view;
+        player.program->fillView(view);
+        float clashes = 0.0f;
+        for (int i = 0; i < view.nodeCount; ++i)
+            if (view.nodes[static_cast<std::size_t>(i)].type == NodeType::Jingles)
+                clashes = view.nodes[static_cast<std::size_t>(i)].level;
+        return clashes;
+    };
+    const float roll = jingling(true), still = jingling(false);
+    MESSAGE("tambourine thumb roll, jingles: ", roll, "; without the Slip link: ", still);
+    CHECK(roll > 1e-3f);
+    CHECK(roll > 10.0f * still);
 }
 
 TEST_CASE("Scraping: the engine wakes a pad that is scraped, and lets it sleep when it stops") {
