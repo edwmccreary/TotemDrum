@@ -122,7 +122,7 @@ private:
     void drawCymbalMarks(Canvas& canvas, const Layout& layout);
     void drawStopContact(Canvas& canvas, const InstrumentView& view, const NodeView& stop, const Layout& layout);
     void drawHiHatSide(Canvas& canvas, const InstrumentView& view, const BodyView& body, const NodeView& stop,
-                       const TouchPadState* touch, float top, float bottom);
+                       const NodeView* swing, const TouchPadState* touch, float top, float bottom);
     void drawBell(Canvas& canvas, const BodyView& bell, const Layout& layout);
     float bellGlow(const BodyView& bell) const;
     void drawCrashSide(Canvas& canvas, const InstrumentView& view, const BodyView& body, const BodyView* bell,

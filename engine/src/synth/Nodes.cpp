@@ -46,32 +46,6 @@ float randomValue(std::uint32_t& state) noexcept { // -1..1
     return static_cast<float>(static_cast<std::int32_t>(state)) * (1.0f / 2147483648.0f);
 }
 
-// State variable filter that stays stable while it is being moved.
-struct Svf {
-    float g = 0.1f, k = 1.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
-    float s1 = 0.0f, s2 = 0.0f;
-
-    void set(float hz, float q, double rate) noexcept {
-        g = std::tan(static_cast<float>(kPi * std::min(static_cast<double>(hz) / rate, 0.45)));
-        k = 1.0f / q;
-        a1 = 1.0f / (1.0f + g * (g + k));
-        a2 = g * a1;
-        a3 = g * a2;
-    }
-    struct Out {
-        float low, band, high;
-    };
-    Out next(float x) noexcept {
-        const float v3 = x - s2;
-        const float v1 = a1 * s1 + a2 * v3;
-        const float v2 = s2 + a2 * s1 + a3 * v3;
-        s1 = 2.0f * v1 - s1;
-        s2 = 2.0f * v2 - s2;
-        return {v2, k * v1, x - k * v1 - v2};
-    }
-    void reset() noexcept { s1 = s2 = 0.0f; }
-};
-
 // Rises in a straight line, then decays by 60 dB in the decay time.
 struct AttackDecay {
     float level = 0.0f;
@@ -364,6 +338,10 @@ private:
 // grows and shrinks slowly as it wobbles.
 // The sound passes through: split into lows and highs, the highs swell with the lean (a plate much
 // wider than their wavelength beams them out of its face), the lows a little.
+// With Clash on, its rim can't dip below Gap: it bounces off what is there, keeping kBounce of its
+// speed. The Drop output is how far the rim dips (and, as it bounces, how far it would have gone
+// on in the next block: the hit that the Stop it is linked to feels); 0 with Clash off. With
+// nothing below (Gap 0) it is held flat.
 class SwingNode final : public Node {
 public:
     using Node::Node;
@@ -372,7 +350,7 @@ public:
         speed_ = {};
         low_ = 0.0f;
         gainLow_ = gainHigh_ = 1.0f;
-        control[0] = 0.0f;
+        control = {};
     }
     void adopt(const Node& old) noexcept override {
         const auto& o = static_cast<const SwingNode&>(old);
@@ -407,8 +385,32 @@ protected:
             speed_[a] += (-w * w * tilt_[a] - 2.0f * damping * speed_[a]) * dt;
             tilt_[a] += speed_[a] * dt;
         }
+        const float radius = setting(param::swing::Radius) * 0.01f;
+        const float room = setting(param::swing::Gap) * 0.001f; // m below the rim
+        float onward = 0.0f; // m the rim would have gone on into what stopped it
+        if (room <= 0.0f) { // together: held flat
+            tilt_ = {};
+            speed_ = {};
+        } else if (setting(param::swing::Clash) > 0.5f) {
+            const float most = room / radius;
+            const float size = std::hypot(tilt_[0], tilt_[1]);
+            if (size > most) {
+                const std::array<float, 2> way{tilt_[0] / size, tilt_[1] / size};
+                const float out = speed_[0] * way[0] + speed_[1] * way[1];
+                if (out > 0.0f) { // bounces back
+                    onward = out * radius * dt;
+                    for (std::size_t a = 0; a < 2; ++a)
+                        speed_[a] -= (1.0f + kBounce) * out * way[a];
+                }
+                for (std::size_t a = 0; a < 2; ++a)
+                    tilt_[a] = way[a] * most;
+            }
+        }
         const float lean = tilt_[0] * kListener[0] + tilt_[1] * kListener[1];
-        control[0] = lean / (param::swing::kShownTilt * kRadian);
+        control[0] = control[1] = lean / (param::swing::kShownTilt * kRadian); // [1]: the Tilt output
+        // Rocking freely, its rim passes what is below without touching it.
+        const float drop = setting(param::swing::Clash) > 0.5f ? radius * std::hypot(tilt_[0], tilt_[1]) + onward : 0.0f;
+        control[2] = std::clamp(drop * 1000.0f / param::stop::kGapOutMm, 0.0f, 1.0f); // the Drop output
 
         const float swell = setting(param::swing::Depth) * lean / kFullSwell;
         const float high = std::clamp(1.0f + swell, kQuietest, kLoudest);
@@ -435,6 +437,7 @@ private:
     static constexpr float kLowShare = 0.3f;   // the lows swell this much of what the highs do
     static constexpr double kSplitHz = 1500.0;
     static constexpr float kStill = 2e-4f;     // radians (or per second): it has stopped
+    static constexpr float kBounce = 0.6f;     // of its speed it keeps, bouncing off what is below
     static inline const std::array<float, 2> kListener{std::cos(kAxisAngle), std::sin(kAxisAngle)};
 
     float omega(std::size_t axis) const noexcept {
@@ -589,6 +592,7 @@ void ForceInput::settingsChanged(const Context&) noexcept {
 
 void Stop::silence() noexcept {
     clash_.fill(0.0f);
+    drop_ = dropStart_ = dropStep_ = 0.0f;
     steady_ = {};
     if (gap_ < 0.0f && gap_ > -0.5f) // the body has let go of its pressed shape: press in again
         gap_ = 0.0f;
@@ -597,6 +601,7 @@ void Stop::silence() noexcept {
 void Stop::adopt(const Node& node) noexcept {
     const auto& o = static_cast<const Stop&>(node);
     gap_ = o.gap_;
+    drop_ = o.drop_;
     lastFree_ = o.lastFree_;
     steady_ = o.steady_;
     fresh_ = o.fresh_;
@@ -640,6 +645,9 @@ void Stop::process(const Context& c) noexcept {
         end = target_;
     step_ = (end - gap_) / frames;
     gap_ = end;
+    dropStart_ = drop_;
+    drop_ = setting(param::stop::Tilt) * 0.001f;
+    dropStep_ = (drop_ - dropStart_) / frames;
     if (!touching())
         fresh_ = true;
     // Pressed together, it holds the body: the further it presses, the firmer.
@@ -648,16 +656,20 @@ void Stop::process(const Context& c) noexcept {
     damping_ = std::round(amount * kDampingSteps) / kDampingSteps;
     control[0] = gap_ * 1000.0f;
     control[1] = pressed;
+    control[2] = std::clamp(gap_ * 1000.0f / param::stop::kGapOutMm, 0.0f, 1.0f); // the Gap output
+    const float near = gap_ <= 0.0f ? 1.0f : 1.0f / (1.0f + std::pow(gap_ / kCupGap, 3.0f));
+    // Rounded down: wide open, the little that is left would still shorten the ringing.
+    cup_ = std::floor(setting(param::stop::Cup) * near * kCupSteps) / kCupSteps;
 }
 
 float Stop::push(int frame, float free, float compliance) noexcept {
-    const float place = start_ + step_ * static_cast<float>(frame + 1);
+    const float place = start_ + step_ * static_cast<float>(frame + 1) - (dropStart_ + dropStep_ * static_cast<float>(frame + 1));
     if (fresh_) {
         fresh_ = false;
         lastFree_ = free;
     }
     const float depth = free - place;
-    const float closing = (free - lastFree_) / dt_ - step_ / dt_;
+    const float closing = (free - lastFree_) / dt_ - (step_ - dropStep_) / dt_;
     lastFree_ = free;
     float force = 0.0f;
     if (depth > 0.0f) {

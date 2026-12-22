@@ -25,9 +25,9 @@ constexpr OutputInfo kPedalOut[] = {{"Down", PortKind::Control}};
 constexpr OutputInfo kScrapeOut[] = {{"Amount", PortKind::Control}, {"Position", PortKind::Control}};
 // Clash: the force where they touch, in newtons, one block late. Linked to a Rattle it is the
 // sizzle of two cymbals beating against each other.
-constexpr OutputInfo kStopOut[] = {{"Contact", PortKind::Contact}, {"Clash", PortKind::Sound}};
+constexpr OutputInfo kStopOut[] = {{"Contact", PortKind::Contact}, {"Clash", PortKind::Sound}, {"Gap", PortKind::Control}};
 constexpr OutputInfo kScraperOut[] = {{"Contact", PortKind::Contact}, {"Slip", PortKind::Sound}};
-constexpr OutputInfo kSwingOut[] = {{"Sound", PortKind::Sound}, {"Tilt", PortKind::Control}};
+constexpr OutputInfo kSwingOut[] = {{"Sound", PortKind::Sound}, {"Tilt", PortKind::Control}, {"Drop", PortKind::Control}};
 
 constexpr ParamInfo kLfoParams[] = {{"Rate", "Hz", 0.05f, 30.0f, 5.0f, kLog}};
 constexpr ParamInfo kEnvelopeParams[] = {{"Attack", "ms", 0.1f, 2000.0f, 1.0f, kLog},
@@ -53,7 +53,9 @@ constexpr ParamInfo kStopParams[] = {{"Open", "", 0.0f, 1.0f, 1.0f, kLinear},
                                      {"Damping", "", 0.0f, 1.0f, 0.4f, kLinear}, // how firmly pressing chokes the body
                                      {"Speed", "m/s", 0.05f, 5.0f, 0.6f, kLog},  // fastest it closes or opens
                                      {"Position", "", 0.0f, 1.0f, 1.0f, kLinear},
-                                     {"Width", "", 0.0f, 0.6f, 0.05f, kLinear}};
+                                     {"Width", "", 0.0f, 0.6f, 0.05f, kLinear},
+                                     {"Cup", "", 0.0f, 1.0f, 0.0f, kLinear},
+                                     {"Tilt", "mm", 0.0f, param::stop::kGapOutMm, 0.0f, kLinear}};
 constexpr ParamInfo kScraperParams[] = {{"Drag", "", 0.0f, 1.0f, 0.0f, kLinear},
                                         {"Position", "", 0.0f, 1.0f, 0.5f, kLinear},
                                         {"Level", "", 0.0f, 1.0f, 0.5f, kLinear},
@@ -110,7 +112,10 @@ constexpr ParamInfo kSwingParams[] = {{"Rate", "Hz", 0.3f, 6.0f, 2.0f, kLog},
                                       {"Kick", "deg", 0.0f, 25.0f, 8.0f, kLinear},
                                       {"Depth", "", 0.0f, 1.0f, 0.5f, kLinear},
                                       {"Position", "", 0.0f, 1.0f, 1.0f, kLinear},
-                                      {"Hold", "", 0.0f, 1.0f, 0.0f, kLinear}};
+                                      {"Hold", "", 0.0f, 1.0f, 0.0f, kLinear},
+                                      {"Clash", "", 0.0f, 1.0f, 0.0f, kLinear, kWhole},
+                                      {"Gap", "mm", 0.0f, param::stop::kGapOutMm, param::stop::kGapOutMm, kLinear},
+                                      {"Radius", "cm", 5.0f, 40.0f, 20.0f, kLinear}};
 constexpr ParamInfo kFilterParams[] = {{"Cutoff", "Hz", 20.0f, 18000.0f, 2000.0f, kLog},
                                        {"Resonance", "", 0.0f, 1.0f, 0.2f, kLinear},
                                        {"Shape", "", 0.0f, 1.0f, 0.0f, kLinear}}; // 0 low, 0.5 band, 1 high pass
@@ -149,14 +154,14 @@ const NodeInfo kNodes[] = {
 };
 static_assert(std::size(kNodes) == static_cast<std::size_t>(NodeType::Count));
 
-// True if `to` can be reached from `from` by following links.
+// True if `to` can be reached from `from` by following links other than Control links.
 bool reaches(const SynthPatch& patch, std::uint16_t from, std::uint16_t to, int depth = 0) {
     if (from == to)
         return true;
     if (depth > kMaxPatchNodes)
         return false;
     return std::any_of(patch.links.begin(), patch.links.end(), [&](const PatchLink& l) {
-        return l.from == from && reaches(patch, l.to, to, depth + 1);
+        return l.from == from && !isControlLink(patch, l) && reaches(patch, l.to, to, depth + 1);
     });
 }
 
@@ -174,6 +179,14 @@ float ParamInfo::toNormalised(float value) const noexcept {
 }
 
 const NodeInfo& nodeInfo(NodeType type) noexcept { return kNodes[static_cast<std::size_t>(type)]; }
+
+bool isControlLink(const SynthPatch& patch, const PatchLink& link) noexcept {
+    const PatchNode* from = patch.findNode(link.from);
+    if (from == nullptr)
+        return false;
+    const auto outputs = nodeInfo(from->type).outputs;
+    return link.fromOutput < outputs.size() && outputs[link.fromOutput].kind == PortKind::Control;
+}
 
 std::uint16_t SynthPatch::addNode(NodeType type, float x, float y) {
     if (nodes.size() >= kMaxPatchNodes)
@@ -280,8 +293,8 @@ bool canConnect(const SynthPatch& patch, const PatchLink& link, std::string& err
         if (l.from == link.from && l.fromOutput == link.fromOutput && l.to == link.to &&
             (kind != PortKind::Control || l.toParam == link.toParam))
             return refuse("These are already linked");
-    if (reaches(patch, link.to, link.from))
-        return refuse("Links can't form a circle");
+    if (kind != PortKind::Control && reaches(patch, link.to, link.from))
+        return refuse("Links can only form a circle through a Control link");
     return true;
 }
 

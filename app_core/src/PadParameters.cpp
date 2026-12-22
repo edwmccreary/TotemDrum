@@ -117,6 +117,7 @@ std::vector<ParameterPage> parameterPages(const SynthPatch* patch) {
     std::stable_sort(nodes.begin(), nodes.end(),
                      [](const PatchNode* a, const PatchNode* b) { return nodeOrder(a->type) < nodeOrder(b->type); });
 
+    std::vector<bool> own(pages.size(), false); // a node's pages of its own: no other node joins them
     for (const PatchNode* n : nodes) {
         const std::size_t count = nodeInfo(n->type).params.size();
         const std::string name = nodeName(*patch, *n);
@@ -124,6 +125,7 @@ std::vector<ParameterPage> parameterPages(const SynthPatch* patch) {
             const std::size_t parts = (count + kParametersPerPage - 1) / kParametersPerPage;
             for (std::size_t part = 0; part < parts; ++part) {
                 ParameterPage& page = pages.emplace_back();
+                own.push_back(true);
                 page.name = name + "\n" + std::to_string(part + 1) + "/" + std::to_string(parts);
                 addSettings(page.settings, *patch, *n, part * kParametersPerPage, kParametersPerPage);
             }
@@ -134,10 +136,12 @@ std::vector<ParameterPage> parameterPages(const SynthPatch* patch) {
         if (n->type == NodeType::Output && fits(pages[0])) // beside the pad's own level
             page = &pages[0];
         for (std::size_t i = 2; page == nullptr && i < pages.size(); ++i) // the first page with room
-            if (fits(pages[i]))
+            if (!own[i] && fits(pages[i]))
                 page = &pages[i];
-        if (page == nullptr)
+        if (page == nullptr) {
             page = &pages.emplace_back();
+            own.push_back(false);
+        }
         if (page != &pages[0])
             addName(*page, name);
         addSettings(page->settings, *patch, *n, 0, count);

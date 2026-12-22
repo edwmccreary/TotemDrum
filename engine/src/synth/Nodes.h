@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <utility>
 #include <memory>
@@ -17,6 +18,32 @@
 namespace totem::synth {
 
 inline constexpr int kBlock = 16;
+
+// State variable filter that stays stable while it is being moved.
+struct Svf {
+    float g = 0.1f, k = 1.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+    float s1 = 0.0f, s2 = 0.0f;
+
+    void set(float hz, float q, double rate) noexcept {
+        g = std::tan(static_cast<float>(3.14159265358979 * std::min(static_cast<double>(hz) / rate, 0.45)));
+        k = 1.0f / q;
+        a1 = 1.0f / (1.0f + g * (g + k));
+        a2 = g * a1;
+        a3 = g * a2;
+    }
+    struct Out {
+        float low, band, high;
+    };
+    Out next(float x) noexcept {
+        const float v3 = x - s2;
+        const float v1 = a1 * s1 + a2 * v3;
+        const float v2 = s2 + a2 * s1 + a3 * v3;
+        s1 = 2.0f * v1 - s1;
+        s2 = 2.0f * v2 - s2;
+        return {v2, k * v1, x - k * v1 - v2};
+    }
+    void reset() noexcept { s1 = s2 = 0.0f; }
+};
 
 struct Context {
     int frames = 0;
@@ -101,6 +128,8 @@ public:
     virtual float dampingAmount() const noexcept { return 0.0f; }
     // It may push steadily, holding the body bent (see ModalBody's steady offset).
     virtual bool holds() const noexcept { return false; }
+    // How much it cups the air against a Cymbal's underside, 0..1 (a Stop: see param::stop::Cup).
+    virtual float cupping() const noexcept { return 0.0f; }
 
     float position() const noexcept { return position_; }
     float width() const noexcept { return width_; }
@@ -184,6 +213,7 @@ private:
     void followRest() noexcept;                        // one sample of each
     void cascade() noexcept;
     void wander() noexcept;
+    void cupSound(const Context& ctx) noexcept; // Cymbal: the sound cupped by a Stop's air
 
     const ModeTable& table_;
     int modes_;
@@ -207,6 +237,16 @@ private:
     float wanderFollow_ = 0.0f; // of the noises' low-pass, per sample
     float wanderScale_ = 0.0f;  // makes the low-passed noises' mean square 1
     std::array<float, kWanderVoices> wander_{};
+    // Cup (see param::stop::Cup): how much a Stop cups the air against it, as the losses were made
+    // for, and as the sound is mixed (followed smoothly); and the filters cupping each output.
+    float cup_ = 0.0f;
+    float cupMix_ = 0.0f;
+    struct Cupped {
+        std::array<Svf, 2> ring; // the air between the cymbals
+        float rim = 0.0f;        // the sound leaking out through the slit
+        float low = 0.0f;        // the lows that no longer cancel
+    };
+    std::array<Cupped, 2> cupped_{};
     Modes wanderSign_{};       // which way each mode drifts with its noise
     Modes wanderAngle_{};      // radians per sample per unit of noise: 0 for the low modes
     std::uint32_t random_ = 0x9E3779B9u;
@@ -294,21 +334,29 @@ private:
 //   nearly closed  a body ringing wider than the gap beats against it and sizzles
 //   pressed        it holds the body and chokes it (Damping), harder the further it presses
 // Pressed, it lets go gently, as a foot does: that makes no sound of its own.
-// Its Clash output is how suddenly the force changes (a steady press, or one changing evenly, is silent). For drawing: control[0] is
-// the gap right now in mm, control[1] how firmly it presses, 0..1.
+// Tilt brings the body's rim down towards it, on top of the gap: a rocking top cymbal clashes on it.
+// Cup: as the gap closes, the air between them cups the body's sound (see ModalBody::cupSound); how
+// much, the body asks it (cupping()), growing as 1 / (1 + (gap / kCupGap)^3): squeezing air out of
+// a gap is that much harder the narrower it is.
+// Its Clash output is how suddenly the force changes (a steady press, or one changing evenly, is
+// silent); its Gap output the gap (without the tilt), 0..1 for 0..param::stop::kGapOutMm. For
+// drawing: control[0] is the gap right now in mm, control[1] how firmly it presses, 0..1.
 class Stop final : public Toucher {
 public:
     static constexpr float kTouches = 0.6f;     // Open at which it just touches
     static constexpr float kDeepest = 0.2e-3f;  // m it presses in at Open 0
     static constexpr float kReach = 3e-3f;      // m: further apart, the body never reaches it
+    static constexpr float kCupGap = 0.7e-3f;   // m: at this gap, half the Cup
+    static constexpr float kCupSteps = 32.0f;   // the cupping changes in steps, as the damping does
 
     using Toucher::Toucher;
     void silence() noexcept override;
     void adopt(const Node& old) noexcept override;
     bool sounding() const noexcept override { return gap_ != target_ || gap_ < 0.0f; }
-    bool touching() const noexcept override { return std::min(gap_, start_) < kReach; }
+    bool touching() const noexcept override { return std::min(gap_ - drop_, start_ - dropStart_) < kReach; }
     float push(int frame, float free, float compliance) noexcept override;
     float dampingAmount() const noexcept override { return damping_; }
+    float cupping() const noexcept override { return cup_; }
 
 protected:
     void settingsChanged(const Context& c) noexcept override;
@@ -322,6 +370,10 @@ private:
     float maxStep_ = 0.0f; // m per sample at Speed
     float stiffness_ = 0.0f;
     float damping_ = 0.0f;
+    float cup_ = 0.0f;
+    float drop_ = 0.0f;      // m the body's rim dips towards it (Tilt), at the end of the block
+    float dropStart_ = 0.0f; // at its start
+    float dropStep_ = 0.0f;  // m per sample within the block
     float lastFree_ = 0.0f;
     std::array<float, 2> steady_{}; // N: the force smoothed, and its change smoothed
     float smooth_ = 0.0f;  // per sample, for that

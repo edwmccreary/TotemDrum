@@ -1007,3 +1007,111 @@ TEST_CASE("Every node's settings fit in the room kept for them") {
     for (int t = 0; t < static_cast<int>(NodeType::Count); ++t)
         CHECK(nodeInfo(static_cast<NodeType>(t)).params.size() <= static_cast<std::size_t>(kMaxNodeParams));
 }
+
+TEST_CASE("Links: a circle is allowed only through a Control link, which is read a block late") {
+    SynthPatch patch;
+    const auto a = patch.addNode(NodeType::Lfo), b = patch.addNode(NodeType::Lfo);
+    const auto filter = patch.addNode(NodeType::Filter), drive = patch.addNode(NodeType::Drive);
+    std::string error;
+    CHECK(patch.connect({a, 0, b, param::lfo::Rate}, error));
+    CHECK(patch.connect({b, 0, a, param::lfo::Rate}, error)); // each moves the other
+    CHECK(patch.connect({a, 0, a, param::lfo::Rate}, error)); // and itself
+    CHECK(patch.connect({filter, 0, drive}, error));
+    CHECK_FALSE(patch.connect({drive, 0, filter}, error)); // sound can't go round
+    CHECK_FALSE(error.empty());
+    REQUIRE(compilePatch(patch, error) != nullptr);
+
+    // The hi-hat's: the bottom cymbal touches the top one, whose sound goes through the Swing, whose
+    // Drop moves the bottom cymbal's Tilt.
+    const SynthPatch hiHat = makeHiHat();
+    const auto stop = hiHat.findType(NodeType::Stop)->id, swing = hiHat.findType(NodeType::Swing)->id;
+    auto linked = [&](std::uint16_t from, int output, std::uint16_t to, int param) {
+        return std::any_of(hiHat.links.begin(), hiHat.links.end(), [&](const PatchLink& l) {
+            return l.from == from && l.fromOutput == output && l.to == to && l.toParam == param;
+        });
+    };
+    CHECK(linked(stop, 2, swing, param::swing::Gap));
+    CHECK(linked(swing, 2, stop, param::stop::Tilt));
+    REQUIRE(compilePatch(hiHat, error) != nullptr);
+}
+
+namespace {
+// The hi-hat hit with the pedal down `pedal`, the bottom cymbal's Cup and the top one's Clash as
+// given. `heard`: 0 everything, 1 only the cymbal's Tone, 2 all but the Tone.
+Signal hiHatHit(float pedal, float cup, bool clash, double seconds, float position, int heard = 0) {
+    SynthPatch patch = makeHiHat();
+    patch.set(patch.findType(NodeType::Stop)->id, param::stop::Cup, cup);
+    patch.set(patch.findType(NodeType::Swing)->id, param::swing::Clash, clash ? 1.0f : 0.0f);
+    if (heard != 0)
+        for (const PatchNode& n : patch.nodes)
+            if (n.type == NodeType::Output) {
+                const bool tone = std::any_of(patch.links.begin(), patch.links.end(),
+                                              [&](const PatchLink& l) { return l.to == n.id && l.fromOutput == 1; });
+                if (tone != (heard == 1))
+                    patch.set(n.id, param::output::Level, -60.0f);
+            }
+    Player player(patch);
+    player.params.controls.position = position;
+    player.params.controls.pedal = pedal;
+    return player.hit(0.8f, seconds);
+}
+} // namespace
+
+TEST_CASE("Hi-hat: the air cupped between the cymbals, as they close, makes it darker, shorter and boxier") {
+    // Nearly closed, the cymbal rocking freely, with and without the Cup.
+    const float pedal = 0.16f;
+    const Signal plain = hiHatHit(pedal, 0.0f, false, 0.5, 0.7f), cupped = hiHatHit(pedal, 1.0f, false, 0.5, 0.7f);
+    MESSAGE("nearly closed: brightness ", brightness(plain), " -> cupped ", brightness(cupped));
+    CHECK(brightness(cupped) < 0.9 * brightness(plain));
+    // The air film damps the low, round modes: the tone dies sooner.
+    const Signal tone = hiHatHit(pedal, 0.0f, false, 0.5, 0.7f, 1), cuppedTone = hiHatHit(pedal, 1.0f, false, 0.5, 0.7f, 1);
+    MESSAGE("the tone, 0.2-0.4 s: ", rms(tone, 0.2, 0.4), " -> cupped ", rms(cuppedTone, 0.2, 0.4));
+    CHECK(rms(cuppedTone, 0.2, 0.4) < 0.5 * rms(tone, 0.2, 0.4));
+    // The air between them rings: its two pitches (1.35 and 2.8 x 420 Hz) lose less than their
+    // neighbours.
+    const Signal rest = hiHatHit(pedal, 0.0f, false, 0.2, 0.7f, 2), cuppedRest = hiHatHit(pedal, 1.0f, false, 0.2, 0.7f, 2);
+    auto change = [&](double hz) { return 20.0 * std::log10(levelAt(cuppedRest, hz, 0.0, 0.1) / levelAt(rest, hz, 0.0, 0.1)); };
+    MESSAGE("cupped, dB: 567 Hz ", change(567.0), ", 800 Hz ", change(800.0), ", 1176 Hz ", change(1176.0), ", 1600 Hz ",
+            change(1600.0));
+    CHECK(change(567.0) > change(800.0) + 0.5);
+    CHECK(change(1176.0) > change(1600.0) + 0.5);
+
+    // Wide open there is hardly any air between them to cup.
+    const Signal open = hiHatHit(0.0f, 0.0f, false, 0.5, 0.7f), openCupped = hiHatHit(0.0f, 1.0f, false, 0.5, 0.7f);
+    const double louder = 20.0 * std::log10(rms(openCupped, 0.0, 0.5) / rms(open, 0.0, 0.5));
+    MESSAGE("open: ", louder, " dB, brightness ", brightness(open), " -> ", brightness(openCupped));
+    CHECK(std::abs(louder) < 1.0);
+    CHECK(brightness(openCupped) > 0.95 * brightness(open));
+    const Signal openTail = hiHatHit(0.0f, 0.0f, false, 1.5, 0.7f, 2), openCuppedTail = hiHatHit(0.0f, 1.0f, false, 1.5, 0.7f, 2);
+    CHECK(rms(openCuppedTail, 1.0, 1.5) > 0.9 * rms(openTail, 1.0, 1.5)); // nor does it ring shorter
+}
+
+TEST_CASE("Hi-hat: a hit rocks the top cymbal, held when closed; half open its rim clashes on the bottom one") {
+    auto lean = [](float pedal, float position, bool clash = true) {
+        SynthPatch patch = makeHiHat();
+        patch.set(patch.findType(NodeType::Swing)->id, param::swing::Clash, clash ? 1.0f : 0.0f);
+        Player player(patch);
+        player.params.controls.position = position;
+        player.params.controls.pedal = pedal;
+        Signal s;
+        player.render(s, 480);
+        player.program->strike(1.0f);
+        return furthestLean(player, 1.0) * param::swing::kShownTilt;
+    };
+    const float edge = lean(0.0f, 1.0f, false), bell = lean(0.0f, 0.1f, false), closed = lean(1.0f, 1.0f, false);
+    const float halfOpen = lean(0.16f, 1.0f), halfOpenFree = lean(0.16f, 1.0f, false);
+    MESSAGE("top cymbal leans ", edge, " degrees hit at the edge, ", bell, " near the bell, ", closed, " closed; half open ",
+            halfOpen, " (rocking freely ", halfOpenFree, ")");
+    CHECK(edge > 1.0f);
+    CHECK(edge < 5.0f); // on a clutch: much less than a crash
+    CHECK(bell < 0.5f * edge);
+    CHECK(closed < 0.01f); // held
+    // Half open, its rim can't dip further than the gap (0.73 mm at 17.8 cm: 0.24 degrees).
+    CHECK(halfOpen < 0.3f);
+    CHECK(halfOpenFree > 3.0f * halfOpen);
+
+    // Coming down on the bottom cymbal, its rim clashes: heard over the first rocks.
+    const Signal clashing = hiHatHit(0.16f, 0.5f, true, 0.3, 1.0f), free = hiHatHit(0.16f, 0.5f, false, 0.3, 1.0f);
+    MESSAGE("half open, 0-0.2 s: clashing ", rms(clashing, 0.0, 0.2), ", rocking freely ", rms(free, 0.0, 0.2));
+    CHECK(rms(clashing, 0.0, 0.2) > 1.1 * rms(free, 0.0, 0.2));
+}

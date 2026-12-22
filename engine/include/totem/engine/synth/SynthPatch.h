@@ -20,14 +20,17 @@ namespace totem {
 //   Trigger  also Strike -> Swing: the hit tilts the cymbal on its stand
 //   Contact  something touches something        (Striker, Muting Hand, Force Input, Stop, Scraper -> Head, Bar, Cymbal)
 //   Sound    audio                              (Head -> Tube -> Output)
-// Links may not form a circle.
+// Links may form a circle only through a Control link: the nodes are calculated in the order the
+// other links give, and a Control link that comes back from a node calculated later reads its value
+// from the block before (kBlock samples, a third of a millisecond). A hi-hat's top cymbal rocking
+// onto the bottom one is such a circle: Stop -> Cymbal -> Swing -> (its Drop) -> Stop.
 
 inline constexpr int kMaxPatchNodes = 16;
 inline constexpr int kMaxPatchLinks = 48;
 // Room for each node's settings, kept fixed so the audio thread never allocates; the edit pages
 // show any number of them, 8 to a page.
 inline constexpr int kMaxNodeParams = 32;
-inline constexpr int kMaxNodeOutputs = 2;
+inline constexpr int kMaxNodeOutputs = 3;
 inline constexpr int kMaxContacts = 4; // things touching one Head or Bar
 
 enum class NodeType : std::uint8_t {
@@ -137,6 +140,9 @@ struct SynthPatch {
 // Whether `link` may be added to `patch`.
 bool canConnect(const SynthPatch& patch, const PatchLink& link, std::string& error);
 
+// Whether `link` comes from a Control output (and so may close a circle).
+bool isControlLink(const SynthPatch& patch, const PatchLink& link) noexcept;
+
 // Setting numbers.
 namespace param {
 namespace lfo { enum { Rate }; }
@@ -144,7 +150,26 @@ namespace envelope { enum { Attack, Decay }; }
 namespace striker { enum { Hardness, Weight, Position, Width, Damping, Speed, Edge }; }
 namespace hand { enum { Position, Amount, Width }; }
 namespace force { enum { Strength, Position, Width }; }
-namespace stop { enum { Open, Gap, Hardness, Damping, Speed, Position, Width }; }
+// Stop: the bottom cymbal of a hi-hat (see the Stop node).
+//   Open      0 = pressed firmly together, 0.6 = just touching, 1 = Gap apart (link the Pedal here)
+//   Gap       how far apart they are fully open
+//   Hardness  how short a clash is: soft .. metal on metal
+//   Damping   how firmly pressing together chokes the body
+//   Speed     the fastest it closes or opens
+//   Position, Width  where it touches the body (1 = the edge)
+//   Cup       the air between the two cymbals, as they come together: it damps the low, round modes
+//             (squeezed out of the narrowing gap), traps the sound off the body's underside, which
+//             rings in the gap and leaks out muffled through the slit at the rim, and fills out the
+//             lows (the bottom cymbal stops the underside's sound cancelling the top's). 0 = none;
+//             it grows steeply as the gap closes below a millimetre or so
+//   Tilt      mm the body's rim dips towards it as the body rocks (link a Swing's Drop here): a
+//             rocking top cymbal clashes on the bottom one
+// Its Gap output is the gap between them now, 0..1 for 0..kGapOutMm (pressed together: 0): link it
+// to a Swing's Gap, so the rocking top cymbal is stopped by the bottom one.
+namespace stop {
+enum { Open, Gap, Hardness, Damping, Speed, Position, Width, Cup, Tilt };
+inline constexpr float kGapOutMm = 20.0f;
+} // namespace stop
 namespace pedal { enum { Zone }; }
 // Scraper: something dragged over the surface, a finger, a stick or a brush. The surface's grit
 // knocks it, grain after grain, and each knock pushes the body where it touches.
@@ -191,7 +216,8 @@ namespace jingles { enum { Tone, Ring, Slots, Rows, Gap, Hand, Jolt, Choke }; }
 // Swing: a cymbal rocking on its stand after a hit. The cymbal's sound is linked through it, and
 // swells as its face tilts towards the listener and fades as it tilts away (the highs most: a
 // large plate beams them out of its face). Its Tilt output is how far it leans towards the listener
-// (1 = kShownTilt), for linking or drawing.
+// (1 = kShownTilt), for linking or drawing; its Drop output how far its rim dips at the lowest point,
+// 0..1 for 0..stop::kGapOutMm (link it to a Stop's Tilt).
 // The stand is a little stiffer one way than the other, so the cymbal wobbles: the swell comes and
 // goes slowly as well.
 //   Rate      how many times a second it rocks
@@ -200,8 +226,13 @@ namespace jingles { enum { Tone, Ring, Slots, Rows, Gap, Hand, Jolt, Choke }; }
 //   Depth     how much the sound swells with the tilt: 0 = not at all
 //   Position  where the hit lands, 0 = the bell (hardly tilts it) .. 1 = the edge (link Finger here)
 //   Hold      a hand holding the cymbal: it stops rocking, and hits hardly tilt it (link Pressure here)
+//   Clash     on (1): its rim can't dip further than Gap; it bounces off what is there (a hi-hat's
+//             top cymbal rocking onto the bottom one). Off (0): it rocks freely
+//   Gap       mm below the rim to what it rocks onto (link a Stop's Gap output here). At 0 the two
+//             are together: it is held flat, whether Clash is on or off
+//   Radius    of the cymbal: how far its rim dips as it tilts
 namespace swing {
-enum { Rate, Decay, Kick, Depth, Position, Hold };
+enum { Rate, Decay, Kick, Depth, Position, Hold, Clash, Gap, Radius };
 inline constexpr float kShownTilt = 30.0f; // degrees at a Tilt of 1
 } // namespace swing
 namespace filter { enum { Cutoff, Resonance, Shape }; }

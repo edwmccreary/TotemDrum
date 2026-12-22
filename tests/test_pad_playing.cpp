@@ -785,6 +785,24 @@ TEST_CASE("Drum machine: edit mode pages, and the strips set the values") {
     const auto all = app::allParameters(&crash);
     CHECK(std::any_of(all.begin(), all.end(), [](const auto& p) { return p.name == "Cymbal 2\nPitch"; }));
 
+    // A node with more settings than fit on a page gets pages of its own: the hi-hat's Stop and Swing.
+    const SynthPatch hiHat = makeHiHat();
+    const auto hatPages = app::parameterPages(&hiHat);
+    for (const char* name : {"Stop", "Swing"}) {
+        INFO(name);
+        const auto first = std::find_if(hatPages.begin(), hatPages.end(),
+                                        [&](const auto& p) { return p.name == std::string(name) + "\n1/2"; });
+        REQUIRE(first != hatPages.end());
+        REQUIRE(first + 1 != hatPages.end());
+        CHECK((first + 1)->name == std::string(name) + "\n2/2");
+        CHECK(first->settings.size() == 8);
+        CHECK((first + 1)->settings.size() == 1);
+    }
+    std::size_t hatSettings = 7;
+    for (const PatchNode& n : hiHat.nodes)
+        hatSettings += nodeInfo(n.type).params.size();
+    CHECK(app::allParameters(&hiHat).size() == hatSettings);
+
     // More pages than fit along the bar: arrows at its ends scroll it, and the open tab stays in view.
     REQUIRE(machine.setPadPatch(1, crash, error));
     const int count = static_cast<int>(crashPages.size());

@@ -24,7 +24,10 @@ dragged along the strip act on the calculation itself, so they change the sound 
 | Sound | audio | Head → Tube → Output |
 
 `canConnect()` refuses links that make no sense and says why, so an editor can show the reason. Limits per instrument:
-16 nodes, 48 links, up to 32 settings per node (the edit pages show 8 at a time, on as many pages as it takes), 4 things touching one body. Links can't form a circle.
+16 nodes, 48 links, up to 32 settings per node (the edit pages show 8 at a time, on as many pages as it takes), 4 things touching one body. Links can form a circle only
+through a Control link: the nodes are calculated in the order the other links give, and a Control link coming back
+from a node calculated later reads its value from the block before (16 samples, a third of a millisecond). The
+hi-hat's top cymbal rocking onto the bottom one is such a circle.
 
 ## How it works
 
@@ -65,6 +68,15 @@ dragged along the strip act on the calculation itself, so they change the sound 
   (below the touch point it presses in), and it travels there at most at `Speed`. Closing fast, the two clap together
   (the "chick"); nearly closed, a ringing cymbal beats against it (its `Clash` output, linked to a Rattle, is the
   sizzle); pressed, it holds the cymbal and chokes it (`Damping`). It lets go gently, so opening makes no sound.
+  `Cup` is the air between the two cymbals as they come together: it grows steeply as the gap closes below about a
+  millimetre (as 1 / (1 + (gap / 0.7 mm)^3), squeezing air out of a gap being that much harder the narrower it is), and
+  at 0 there is none. Three things happen in the Cymbal it touches: the air squeezed out of the gap damps the low,
+  round modes most (they pump the most air), so the tone dies first and it all gets shorter; the half of the sound
+  that comes off the cymbal's underside is trapped, rings in the air between them (two resonances at 1.35 and 2.8
+  times the pitch: for 14" hats at 420 Hz the air layer's first two modes, around 570 Hz and 1.2 kHz) and leaks out
+  through the slit at the rim, muffled; and the bottom cymbal stops that underside sound cancelling the top side's,
+  so the lows come out fuller. Together: darker, shorter, boxier. `Tilt` brings the cymbal's rim down towards it by
+  that many mm (link a Swing's `Drop` here). Its `Gap` output is the gap now, 0..1 for 0..20 mm (0 when touching).
 * **Pedal** is a finger on the lowest part of the strip (`Zone`, a third by default). An instrument with a Pedal node
   has its strip split: `DrumMachine` sends the finger there as the pedal (0 = none or at the top of the zone, 1 = at
   the bottom), and the rest of the strip as if it were the whole strip. A strike that lands on the pedal plays nothing
@@ -86,7 +98,12 @@ dragged along the strip act on the calculation itself, so they change the sound 
   swells as its face turns towards you and fades as it turns away, the highs most (a plate much wider than their
   wavelength beams them out of its face), by as much as `Depth` says (0: not at all). `Hold` is a hand holding the
   cymbal (linked from Pressure): it stops rocking, and hits hardly move it. Its `Tilt` output is how far it leans
-  towards you (1 = 30 degrees), to link to anything or to draw.
+  towards you (1 = 30 degrees), to link to anything or to draw. Its `Drop` output is how far its rim dips at the
+  lowest point (`Radius` times the tilt), 0..1 for 0..20 mm. With `Clash` on, its rim can't dip below `Gap` mm: it
+  bounces off what is there, keeping 60% of its speed, and in that block `Drop` also says how far it would have gone
+  on, the hit the Stop feels. At a `Gap` of 0 it is held flat, Clash on or off. On the hi-hat, the Stop's Gap output
+  is linked to the Swing's Gap and the Swing's Drop to the Stop's Tilt: a rocking top cymbal clashes on the bottom
+  one on one side, once a rock, when the hats are close enough; closed, it is held.
 * **Scrape** is a finger pressed on the strip and dragged along it: `Amount` (0 = not moving .. 1 = as fast and firm as
   it goes) and `Position` (where that finger is). Like every input it can be linked to any setting.
 * **Scraper** is something dragged over the body: a fingertip, a stick, a brush. The surface is rough, so it is knocked
@@ -127,7 +144,7 @@ corrected to what they would have been. Only the hardness that `Edge` gave the s
 | Tambourine, Tambourine Double | 10", a skin, one or two rows of brass jingles. Move the pad side to side to shake it: gently does nothing, the faster, the more the jingles crash. Strike it to hit it: low on the strip in the middle (the skin's thump, few jingles), high by the rim (bright, more jingle). Press the pad to choke the jingles. Drag a finger over it for a thumb roll: the thumb sticks and slips, and each slip shakes the jingles (the link from the Scraper's Slip to the Jingles) |
 | Headless Tambourine, Headless Double | A plastic ring with a handle and steel jingles (brighter, ringing longer). The same playing; a hit knocks the frame |
 | Thin Crash, Medium Crash | (Tone Level on the first edit page, as on the hi-hat.) 16" thin (quick, darker, shorter) and 18" medium (brighter, louder, a longer wash). The strip runs from the bell (the bottom) to the edge (the top). The bell is a clear, darker ping that rings on (a small Cymbal of its own, struck by a second stick that only strikes hard near the bottom of the strip); out on the bow, a ping with some wash; at the edge the stick's shoulder catches it, harder and wider, and the full crash blooms. Press the pad to grab it: lightly, fingertips on the bow dull it; harder, the hand moves out and grabs the edge and chokes it, the bell too, and stops it rocking. A hit rocks it on its stand (Swing), more at the edge: the wash swells and fades as it leans towards you and away. Dragged: the stick's tip over the grooves |
-| Hi-hat | (Tone Level on the first edit page: the cymbal's tone, apart from the wash and sizzle.) Lowest third of the strip: the pedal. No finger: open, ringing. Finger at the top of the third: half open, sizzling. Lower: closed, a short "tsk", tighter the lower. Land quickly on it: the "chick". Above it: the stick, from the bell to the edge. Dragged above the pedal: the stick's tip over the grooves, a metallic zip that rises with the speed |
+| Hi-hat | (Tone Level on the first edit page: the cymbal's tone, apart from the wash and sizzle.) Lowest third of the strip: the pedal. No finger: open, ringing. Finger at the top of the third: half open, sizzling. Lower: closed, a short "tsk", tighter the lower. Land quickly on it: the "chick". As the cymbals come together the air between them cups the sound (the Stop's `Cup`, halfway): darker, shorter, boxier. Above the pedal: the stick, from the bell to the edge. A hit rocks the top cymbal on its clutch (a few degrees at most, more at the edge), and its sound swells a little as it leans; half open, its rim comes down on the bottom cymbal on one side, once a rock (the Swing's `Clash`, on); closed, it is held. Dragged above the pedal: the stick's tip over the grooves, a metallic zip that rises with the speed |
 
 Every instrument scrapes when a finger is dragged over it; the others quietly: the dayan (smooth patch, rougher
 skin), the tambourines (a thumb on the skin; a fingernail on the headless ones' plastic ring), the marimba (smooth
@@ -205,7 +222,8 @@ marimba, and 6.7% with closed hi-hats (the most work: the cymbals touch all the 
 the desktop PC: about 9-10% (rock) and 8% (jazz) for 8 pads; tambourines shaken all the time on the desktop: 7-9%
 with one row of jingles, 11-14% with two. All 8 pads scraped all the time, as fast as it goes, add about 3-5% (desktop
 PC): the hand drum, tabla and snare 8-10%, the kicks 11-13%, the hi-hat 13%, the tambourines 7-19%, the marimba 2.5%
-(with stick-slip). The crashes: 9% for 8 pads, 12-13% scraped (desktop PC).
+(with stick-slip). The crashes: 9% for 8 pads, 12-13% scraped (desktop PC). The hi-hat with its swing and cupped air:
+10% for 8 pads, 14% scraped (desktop PC).
 Each instrument also gets a `NAME - scraped.wav` demo: dragged slowly, then faster; swept as a brush; dragged over a hit.
 
 ## Stages

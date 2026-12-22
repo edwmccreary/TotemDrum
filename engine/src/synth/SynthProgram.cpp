@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace totem {
 
@@ -167,18 +168,47 @@ std::unique_ptr<SynthProgram> compilePatch(const SynthPatch& patch, std::string&
         if (!checked.connect(link, error))
             return nullptr;
 
-    // Put each node after the ones it depends on. There are no circles, so this always finishes.
+    // Put each node after the ones it depends on. Only a Control link can close a circle: when no
+    // node has all it listens to placed, the first whose other links are all placed goes next, and
+    // its Control links from nodes still to come read the value from the block before.
     std::vector<const PatchNode*> order;
     auto placed = [&order](std::uint16_t id) {
         return std::any_of(order.begin(), order.end(), [id](const PatchNode* n) { return n->id == id; });
     };
+    auto ready = [&](const PatchNode& n, bool waitForControls) {
+        return !placed(n.id) && std::all_of(patch.links.begin(), patch.links.end(), [&](const PatchLink& l) {
+                   return l.to != n.id || placed(l.from) || (!waitForControls && isControlLink(patch, l));
+               });
+    };
+    // A node in a circle: one of the Control links it waits for comes from a node that listens to it.
+    std::function<bool(std::uint16_t, std::uint16_t, int)> leadsTo = [&](std::uint16_t from, std::uint16_t to, int depth) {
+        if (from == to)
+            return true;
+        return depth <= kMaxPatchNodes && std::any_of(patch.links.begin(), patch.links.end(), [&](const PatchLink& l) {
+                   return l.from == from && leadsTo(l.to, to, depth + 1);
+               });
+    };
+    auto inCircle = [&](const PatchNode& n) {
+        return std::any_of(patch.links.begin(), patch.links.end(), [&](const PatchLink& l) {
+            return l.to == n.id && !placed(l.from) && isControlLink(patch, l) && leadsTo(n.id, l.from, 0);
+        });
+    };
     while (order.size() < patch.nodes.size()) {
         const std::size_t before = order.size();
         for (const PatchNode& n : patch.nodes)
-            if (!placed(n.id) && std::all_of(patch.links.begin(), patch.links.end(), [&](const PatchLink& l) {
-                    return l.to != n.id || placed(l.from);
-                }))
+            if (ready(n, true))
                 order.push_back(&n);
+        if (order.size() == before) { // a circle: let one of its nodes go first
+            const PatchNode* first = nullptr;
+            for (const PatchNode& n : patch.nodes)
+                if (ready(n, false) && (first == nullptr || inCircle(n))) {
+                    first = &n;
+                    if (inCircle(n))
+                        break;
+                }
+            if (first != nullptr)
+                order.push_back(first);
+        }
         if (order.size() == before) {
             error = "Two nodes have the same number";
             return nullptr;

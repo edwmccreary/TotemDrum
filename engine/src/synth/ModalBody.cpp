@@ -2,6 +2,7 @@
 #include "Simd.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -31,6 +32,20 @@ constexpr float kWashLevel = 0.25f;        // with a Wash decay: the whole cymba
 // kWanderHz times a second, each following one of kWanderVoices noises.
 constexpr float kMaxWander = 0.03f;
 constexpr double kWanderHz = 50.0;
+// Cup (param::stop::Cup), at full strength: the air film damps a mode by kFilmLoss / its ratio (the
+// further the air flows, the wider its waves are, the harder it is to push out); the air between
+// the cymbals rings at kAirRatio times the pitch (for 14" hats at 420 Hz: its first two modes, at
+// 1.84 and 3.83 c / (2 pi radius)), with a Q of kAirQ, as loud as kAirRing of the underside's sound;
+// the slit at the rim lets through the underside's sound up to kRimHz (kOpenRimHz: open); and the
+// lows below kFullerRatio times the pitch come out kFuller louder.
+constexpr float kFilmLoss = 40.0f; // 1/s
+constexpr std::array<float, 2> kAirRatio{1.35f, 2.8f};
+constexpr float kAirQ = 4.0f;
+constexpr float kAirRing = 2.0f;
+constexpr float kOpenRimHz = 16000.0f;
+constexpr float kRimHz = 1500.0f;
+constexpr float kFullerRatio = 2.0f;
+constexpr float kFuller = 0.5f;
 
 float randomSign(std::uint32_t& state) noexcept {
     state ^= state << 13;
@@ -76,6 +91,7 @@ void ModalBody::silence() noexcept {
     restRe_.fill(0.0f);
     restIm_.fill(0.0f);
     steadyIn_ = steadyOut_ = {};
+    cupped_ = {};
     for (Contact& c : contacts_) {
         c.followSamples = c.moveSamples = 0;
         c.shadowRe.fill(0.0f);
@@ -93,6 +109,8 @@ void ModalBody::adopt(const Node& node) noexcept {
     restIm_ = old.restIm_;
     steadyIn_ = old.steadyIn_;
     steadyOut_ = old.steadyOut_;
+    cupMix_ = old.cupMix_;
+    cupped_ = old.cupped_;
     for (Contact& c : contacts_)
         for (const Contact& o : old.contacts_)
             if (o.toucher->id == c.toucher->id && o.toucher->type == c.toucher->type) {
@@ -209,6 +227,10 @@ void ModalBody::updateModes() noexcept {
                 loss_[at(k)] += kHandDamping * c.handAmount / 3.0f * shape[at(k)] * shape[at(k)];
         }
     }
+    // Cupped, the air squeezed out of the narrowing gap takes energy from the low, round modes most.
+    if (cup_ > 0.0f)
+        for (int k = 0; k < modes_; ++k)
+            loss_[at(k)] += kFilmLoss * cup_ / ratio_[at(k)];
 }
 
 // Runs often while Tension bends the pitch, so it uses short series instead of exp, sin and cos.
@@ -361,6 +383,15 @@ void ModalBody::wander() noexcept {
 void ModalBody::process(const Context& ctx) noexcept {
     for (Contact& c : contacts_)
         updateHand(c);
+    if (cymbal_) {
+        float cup = 0.0f;
+        for (const Contact& c : contacts_)
+            cup = std::max(cup, c.toucher->cupping());
+        if (cup != cup_) {
+            cup_ = cup;
+            stale_ = true;
+        }
+    }
     updateTension(ctx);
     const float pitch = ctx.pad->semitones + bend_;
     const bool retune = stale_ || std::abs(pitch - pitch_) > kRetuneStep;
@@ -401,11 +432,45 @@ void ModalBody::process(const Context& ctx) noexcept {
         runFree(ctx);
     if (nonlinear_ && !std::isfinite(re_[0] + im_[0])) // never expected: rather silence than noise
         silence();
+    if (cup_ > 0.0f || cupMix_ > 0.0f)
+        cupSound(ctx);
     bool holding = pressed_;
     for (const Contact& c : contacts_)
         holding = holding || c.toucher->holds();
     if (holding)
         blockSteady(ctx);
+}
+
+// Half of a cymbal's sound comes off its underside. Cupped by the bottom cymbal, that half is
+// trapped: it rings in the air between them and leaks out through the slit at the rim, muffled. And
+// the bottom cymbal stops it cancelling the top side's sound, so the lows come out fuller.
+void ModalBody::cupSound(const Context& ctx) noexcept {
+    const auto rate = static_cast<float>(ctx.sampleRate);
+    const float pitch = setting(param::body::Pitch) * std::exp2(pitch_ / 12.0f);
+    const float target = cup_;
+    const float rimHz = kOpenRimHz * std::pow(kRimHz / kOpenRimHz, target);
+    const float rim = 1.0f - std::exp(-2.0f * kPi * std::min(rimHz, 0.45f * rate) / rate);
+    const float low = 1.0f - std::exp(-2.0f * kPi * std::min(kFullerRatio * pitch, 0.45f * rate) / rate);
+    const float step = (target - cupMix_) / static_cast<float>(ctx.frames);
+    float mix = cupMix_;
+    for (std::size_t out = 0; out < 2; ++out) {
+        Cupped& c = cupped_[out];
+        for (std::size_t r = 0; r < 2; ++r)
+            c.ring[r].set(pitch * kAirRatio[r], kAirQ, ctx.sampleRate);
+        mix = cupMix_;
+        for (int i = 0; i < ctx.frames; ++i) {
+            mix += step;
+            const float x = sound[out][at(i)];
+            const float under = 0.5f * x;
+            c.rim += rim * (under - c.rim);
+            const float ring = c.ring[0].next(under).band + c.ring[1].next(under).band;
+            c.low += low * (x - c.low);
+            sound[out][at(i)] = x + mix * (c.rim + kAirRing * ring - under + kFuller * c.low);
+        }
+    }
+    cupMix_ = target;
+    if (target == 0.0f)
+        cupped_ = {}; // open again: the next cupping starts afresh
 }
 
 void ModalBody::blockSteady(const Context& ctx) noexcept {

@@ -514,6 +514,12 @@ SynthPatch makeTambourineHeadlessDouble() {
 //   half open    the cymbals beat against each other: the Stop's clash, made into sizzle
 //   closed       pressed together: a short "tsk"
 //   pedal down   the cymbals clap together: the "chick", as loud as the pedal is quick
+// As they come together, the air between them cups the sound (the Stop's Cup): darker, shorter and
+// boxier, the lows fuller.
+// A hit rocks the top cymbal on its clutch (Swing), the more the nearer the edge: its sound swells
+// a little as it leans towards you and away. Open far enough, it rocks freely; nearer closed, its
+// rim comes down on the bottom cymbal on one side and bounces off, clashing (the Swing's Drop moves
+// the Stop's Tilt, its Gap the Swing's: a circle, through those Control links); closed, it is held.
 // Strikes run from the bell (the bottom of the hat's part of the strip) to the edge (the top).
 // So it is not a bell: the low modes leak their energy into the high ones as noise (Cascade), and
 // the high modes die quickly (Wash decay), so that noise blends instead of ringing as tones.
@@ -533,6 +539,7 @@ SynthPatch makeHiHat() {
     const auto sizzle = b.add(NodeType::Rattle, 0.75f, 0.75f);
     const auto output = b.add(NodeType::Output, 0.95f, 0.4f);
     const auto tone = b.add(NodeType::Output, 0.95f, 0.7f); // the cymbal's Tone, on its own level
+    const auto swing = b.add(NodeType::Swing, 0.85f, 0.55f);
 
     auto& p = b.patch;
     p.set(stick, param::striker::Hardness, 0.85f);
@@ -555,6 +562,18 @@ SynthPatch makeHiHat() {
     p.set(bottom, param::stop::Damping, 0.35f);
     p.set(bottom, param::stop::Speed, 1.2f); // a quick foot
     p.set(bottom, param::stop::Position, 1.0f);
+    p.set(bottom, param::stop::Cup, 0.5f);
+    p.set(bottom, param::stop::Tilt, 0.0f); // all of it comes from the swing
+    // On a clutch, the top cymbal rocks quicker and smaller than a crash on its stand, and the felts
+    // soon stop it.
+    p.set(swing, param::swing::Rate, 4.0f);
+    p.set(swing, param::swing::Decay, 2.0f);
+    p.set(swing, param::swing::Kick, 2.5f);
+    p.set(swing, param::swing::Depth, 0.6f);
+    p.set(swing, param::swing::Position, 0.0f); // all of it comes from the finger
+    p.set(swing, param::swing::Clash, 1.0f);
+    p.set(swing, param::swing::Gap, 0.0f); // all of it comes from the bottom cymbal
+    p.set(swing, param::swing::Radius, 17.8f); // 14"
     p.set(wash, param::rattle::Tone, 9000.0f);
     p.set(wash, param::rattle::Focus, 0.1f);
     p.set(wash, param::rattle::Gap, 0.0f);
@@ -575,11 +594,16 @@ SynthPatch makeHiHat() {
     b.link(pedal, 0, bottom, param::stop::Open, -1.0f);
     b.link(bottom, 0, top);
     b.link(side, 0, top, param::body::Decay, 0.3f);
-    b.link(top, 0, output);
+    b.link(top, 0, swing);
     b.link(top, 1, tone);
     b.link(top, 0, wash);
     b.link(bottom, 1, sizzle);
-    b.link(wash, 0, output, 0, 1.0f);
+    b.link(wash, 0, swing);
+    b.link(swing, 0, output);
+    b.link(strike, 0, swing);
+    b.link(finger, 0, swing, param::swing::Position);
+    b.link(bottom, 2, swing, param::swing::Gap);   // what it rocks onto...
+    b.link(swing, 2, bottom, param::stop::Tilt);   // ...and how far its rim comes down on it
     b.link(sizzle, 0, output, 0, 0.0075f); // the clash is in newtons; as quiet as the cymbal is made
     // The stick's tip dragged over the lathed grooves: a metallic zip that rises with the speed.
     b.scrape(top, {.level = 0.5f, .grain = 2500.0f, .hardness = 0.85f, .width = 0.02f, .ridges = 0.6f, .grip = 0.2f});
@@ -609,6 +633,7 @@ struct CrashKind {
     float bellDecay;    // s
     float rate;         // Hz it rocks on the stand
     float kick;         // degrees a full hit at the edge rocks it
+    float radius;       // cm
     float level;        // dB
 };
 
@@ -673,6 +698,7 @@ SynthPatch makeCrash(const CrashKind& k) {
     p.set(swing, param::swing::Depth, 0.8f);
     p.set(swing, param::swing::Position, 0.0f); // all of it comes from the finger
     p.set(swing, param::swing::Hold, 0.0f);
+    p.set(swing, param::swing::Radius, k.radius); // no Clash: nothing is below it
     p.set(output, param::output::Level, k.level);
     p.set(tone, param::output::Level, k.level + kToneLevel);
 
@@ -709,13 +735,13 @@ SynthPatch makeCrash(const CrashKind& k) {
 SynthPatch makeThinCrash() {
     return makeCrash({.name = "Thin Crash", .pitch = 300.0f, .decay = 14.0f, .highDamping = 0.35f, .weight = 200.0f,
                       .cascade = 0.1f, .washDecay = 25.0f, .bellPitch = 900.0f, .bellDecay = 3.0f, .rate = 2.6f, .kick = 12.0f,
-                      .level = -5.0f});
+                      .radius = 20.3f, .level = -5.0f});
 }
 
 SynthPatch makeMediumCrash() {
     return makeCrash({.name = "Medium Crash", .pitch = 250.0f, .decay = 25.0f, .highDamping = 0.2f, .weight = 320.0f,
                       .cascade = 0.08f, .washDecay = 40.0f, .bellPitch = 760.0f, .bellDecay = 4.5f, .rate = 2.1f, .kick = 9.0f,
-                      .level = -8.5f});
+                      .radius = 22.9f, .level = -8.5f});
 }
 
 SynthPatch makeMarimba() {

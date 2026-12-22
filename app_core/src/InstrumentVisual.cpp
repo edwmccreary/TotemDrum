@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 namespace totem::app {
 
@@ -525,7 +526,7 @@ void InstrumentVisual::drawSynth(Canvas& screen, const InstrumentView& view, con
     drawStrikes(canvas, view, layout, seconds);
     drawNoise(canvas, view, dt);
     if (stop != nullptr && layout.cymbal)
-        drawHiHatSide(sideCanvas, view, *body, *stop, touch, kSideTop, kSideBottom);
+        drawHiHatSide(sideCanvas, view, *body, *stop, firstOfType(view, NodeType::Swing), touch, kSideTop, kSideBottom);
     if (front != nullptr)
         drawKickSide(sideCanvas, view, *body, *front, layout, seconds, kSideTop, kSideBottom);
     if (swing != nullptr)
@@ -811,7 +812,7 @@ void InstrumentVisual::drawStopContact(Canvas& canvas, const InstrumentView& vie
 
 // The hi-hat from the side, between y `top` and `bottom` on the right of the screen.
 void InstrumentVisual::drawHiHatSide(Canvas& canvas, const InstrumentView& view, const BodyView& body, const NodeView& stop,
-                                     const TouchPadState* touch, float top, float bottom) {
+                                     const NodeView* swing, const TouchPadState* touch, float top, float bottom) {
     if (bottom - top < 120.0f)
         return;
     if (!sideReady_) {
@@ -830,8 +831,20 @@ void InstrumentVisual::drawHiHatSide(Canvas& canvas, const InstrumentView& view,
     const float yTop = yBottom - 3.0f - most * apart;
     const float pressed = std::clamp(stop.control[1], 0.0f, 1.0f);
     const float clash = clashShown(stop);
+    // Rocking on its clutch, the top cymbal's near (left) edge dips as it leans towards you. Only by
+    // a degree or two: drawn as far down as it comes towards the bottom one, so it touches when they
+    // touch.
+    float tilt = 0.0f; // radians, as drawn
+    if (swing != nullptr && stop.control[0] > 0.0f) {
+        const float leanMm = swing->control[1] * param::swing::kShownTilt * kPi / 180.0f *
+                             settingValue(*swing, param::swing::Radius) * 10.0f;
+        const float share = std::clamp(leanMm / stop.control[0], -1.0f, 1.0f);
+        tilt = std::atan(share * (yBottom - yTop) / half);
+    }
+    auto turned = [&](Vec2 p) { return Vec2{cx, yTop} + rotate(p - Vec2{cx, yTop}, -tilt); };
     rectangle(canvas, x0, top, w, h, {0.05f, 0.05f, 0.06f, 1.0f}, {1.0f, 1.0f, 1.0f, 0.25f}, 1.5f);
-    canvas.text({cx, top + 16.0f}, 15.0f, {0.8f, 0.8f, 0.8f, 1.0f}, hiHatState(stop.control[0]));
+    const std::string state = std::string(hiHatState(stop.control[0])) + (std::abs(tilt) > 0.02f ? ", ROCKING" : "");
+    canvas.text({cx, top + 16.0f}, 15.0f, {0.8f, 0.8f, 0.8f, 1.0f}, state.c_str());
 
     // Stand and rod.
     const float yFoot = bottom - 16.0f;
@@ -859,7 +872,7 @@ void InstrumentVisual::drawHiHatSide(Canvas& canvas, const InstrumentView& view,
         }
         const float u = 1.0f - std::abs(place);
         const float bend = std::clamp(speed / kFullBrightness, -1.0f, 1.0f) * 7.0f + 3.0f * pressed * (1.0f - u);
-        const Vec2 p{cx + place * half, yTop - dome(u) + bend};
+        const Vec2 p = turned({cx + place * half, yTop - dome(u) + bend});
         Colour c = fieldColour(speed);
         c = {std::max(c.r, 0.45f), std::max(c.g, 0.33f), std::max(c.b, 0.12f), 1.0f}; // bronze where it is still
         if (i > 0)
