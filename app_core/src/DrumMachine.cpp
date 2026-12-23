@@ -839,6 +839,10 @@ void DrumMachine::releaseAllPads() {
             pad.scrape = 0.0f;
             send(cmd::padControl(target, kScrapeControl, 0.0f));
         }
+        if (pad.fingerDown) { // the hand lifts
+            pad.fingerDown = false;
+            send(cmd::padControl(target, kFingerDownControl, 0.0f));
+        }
         if (pad.repeatTicks != 0) {
             pad.repeatTicks = 0;
             send(cmd::padValue(CommandType::PadRepeat, target, 0.0f));
@@ -965,6 +969,15 @@ void DrumMachine::updateFingers(int id) {
     }
     pad.fingerPosition = latest != nullptr ? latest->position : -1.0f;
     sendRepeat(id);
+
+    // Any finger on the strip above the pedal keeps the hand down near the head: a stick held there
+    // bounces, and lies on the head when it settles. Not while repeating: then the finger only holds
+    // the pad down.
+    const bool down = latest != nullptr && !noteRepeat_;
+    if (down != pad.fingerDown) {
+        pad.fingerDown = down;
+        send(cmd::padControl(target, kFingerDownControl, down ? 1.0f : 0.0f));
+    }
 
     // Just above 0 at the bottom of the pedal part: 0 is no finger, and the foot falling back.
     const float lift = pedal != nullptr ? std::clamp(pedal->position / zone, kLeastLift, 1.0f) : 0.0f;

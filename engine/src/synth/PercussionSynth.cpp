@@ -107,6 +107,7 @@ void PercussionSynth::setValue(int pad, ChannelKind kind, int control, float val
             p.program->wake(); // the scraping may make a sound of its own
         break;
     }
+    case kFingerDownControl: c.fingerDown = value; break;
     case kScrapePositionControl:
         if (value > 0.0f)
             c.scrapePosition = value;
@@ -134,7 +135,9 @@ PadControls PercussionSynth::currentControls(const Pad& p) noexcept {
     c.pedalLift = live.pedalLift;
     c.scrape = live.scrape;
     c.scrapePosition = live.scrapePosition;
+    c.fingerDown = live.fingerDown;
     if (p.followSequencer) {
+        c.fingerDown = std::max(c.fingerDown, played.fingerDown);
         if (played.scrape > c.scrape) {
             c.scrape = played.scrape;
             c.scrapePosition = played.scrapePosition;

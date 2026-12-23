@@ -87,7 +87,7 @@ protected:
             if (c.struck)
                 control[1] = c.velocity;
             break;
-        case NodeType::Finger: control = {p.position, p.size}; break;
+        case NodeType::Finger: control = {p.position, p.size, p.fingerDown}; break;
         case NodeType::RestingHand: control = {p.handPosition, p.handAmount}; break;
         case NodeType::Pressure: control[0] = p.pressure; break;
         case NodeType::Side: control[0] = p.side; break;
@@ -557,19 +557,28 @@ float Node::normalisedSetting(int p) const noexcept {
 
 // --- Striker ------------------------------------------------------------------------------------
 
-void Striker::silence() noexcept { touching_ = started_ = false; }
+void Striker::silence() noexcept {
+    touching_ = started_ = first_ = onHead_ = lifting_ = false;
+    speed_ = 0.0f;
+    onSamples_ = pushSamples_ = 0;
+}
 
 void Striker::adopt(const Node& node) noexcept {
     const auto& o = static_cast<const Striker&>(node);
+    control = o.control;
     touching_ = o.touching_;
     started_ = o.started_;
     first_ = o.first_;
+    held_ = o.held_;
+    onHead_ = o.onHead_;
+    lifting_ = o.lifting_;
     place_ = o.place_;
     speed_ = o.speed_;
     lastFree_ = o.lastFree_;
     stiffness_ = o.stiffness_;
     loss_ = o.loss_;
     samples_ = o.samples_;
+    random_ = o.random_;
 }
 
 float Striker::edge() const noexcept {
@@ -577,24 +586,76 @@ float Striker::edge() const noexcept {
     return setting(param::striker::Edge) * (place - 0.5f);
 }
 
+float Striker::random() noexcept { return 0.5f + 0.5f * randomValue(random_); }
+
+bool Striker::sounding() const noexcept {
+    return touching_ && held_ && (!onHead_ || std::abs(speed_) > kStillSpeed); // still bouncing
+}
+
 void Striker::settingsChanged(const Context& c) noexcept {
     dt_ = static_cast<float>(1.0 / c.sampleRate);
     position_ = setting(param::striker::Position);
     width_ = std::max(0.0f, setting(param::striker::Width) * (1.0f - 2.0f * edge()));
     inverseMass_ = 1000.0f / setting(param::striker::Weight);
+    const float press = setting(param::striker::Press);
+    const float grip = setting(param::striker::Grip);
+    const float rate = 2.0f * static_cast<float>(kPi) * kLooseRate * std::pow(kPressedRate / kLooseRate, press);
+    spring_ = rate * rate;
+    damping_ = kLoosest * std::pow(kTightest / kLoosest, grip);
+    fall_ = kFall + press * kPush;
+    const float drag = setting(param::striker::Drag);
+    hop_ = kHopRate * drag * dt_;
+    const float loose = 1.0f - grip;
+    hopSpeed_ = kHopSpeed * drag * loose * loose * loose; // a firm grip holds it down
 }
 
-void Striker::trigger(float velocity, const Context&) noexcept {
-    speed_ = setting(param::striker::Speed) * std::pow(velocity, kVelocityCurve);
-    if (speed_ <= 1e-4f || body == nullptr)
-        return;
-    // The stiffness that makes a 1 m/s strike on a rigid surface touch it for this long.
+// The stiffness that makes a 1 m/s strike on a rigid surface touch it for as long as the hardness
+// says, and the loss that takes the share Damping says out of a strike at `speed`.
+void Striker::prepareContact(float speed) noexcept {
     const float hardness = std::clamp(setting(param::striker::Hardness) + edge(), 0.0f, 1.0f);
     const float seconds = kSoftContact * std::pow(kHardContact / kSoftContact, hardness);
     stiffness_ = 0.5f * (kExponent + 1.0f) / inverseMass_ * std::pow(2.0f * contactIntegral() / seconds, kExponent + 1.0f);
-    loss_ = 1.5f * setting(param::striker::Damping) / speed_;
+    loss_ = 1.5f * setting(param::striker::Damping) / speed;
+}
+
+void Striker::trigger(float velocity, const Context&) noexcept {
+    const float speed = setting(param::striker::Speed) * std::pow(velocity, kVelocityCurve);
+    if (speed <= 1e-4f || body == nullptr)
+        return;
+    speed_ = speed;
+    prepareContact(speed_);
     samples_ = 0;
+    lifting_ = false;
     touching_ = started_ = first_ = true;
+}
+
+void Striker::process(const Context& c) noexcept {
+    // Lift, for the block just gone: how much of it the stick spent off the head.
+    control[1] = !touching_          ? 1.0f
+                 : pushSamples_ > 0 ? 1.0f - static_cast<float>(onSamples_) / static_cast<float>(pushSamples_)
+                 : onHead_          ? 0.0f
+                                    : 1.0f;
+    onSamples_ = pushSamples_ = 0;
+    control[2] = touching_ ? highest_ : 0.0f; // Height, for drawing
+    highest_ = 0.0f;
+
+    const bool held = setting(param::striker::Hand) >= 0.5f;
+    if (held_ && !held && touching_) {
+        // The hand lifts and carries the stick away; the push ends within kLetGo (sooner, if the
+        // strike's own time is nearly up).
+        lifting_ = true;
+        const int longest = static_cast<int>(kLongestContact * c.sampleRate);
+        samples_ = std::max(samples_, longest - static_cast<int>(kLetGo * c.sampleRate));
+    }
+    held_ = held;
+    if (held_ && !touching_ && body != nullptr) {
+        // The hand comes down without a strike: the stick is laid on the head.
+        prepareContact(1.0f);
+        speed_ = 0.0f;
+        samples_ = 0;
+        lifting_ = onHead_ = false;
+        touching_ = first_ = true;
+    }
 }
 
 float Striker::push(int /*frame*/, float free, float compliance) noexcept {
@@ -618,12 +679,28 @@ float Striker::push(int /*frame*/, float free, float compliance) noexcept {
     }
     const float longest = static_cast<float>(kLongestContact) / dt_;
     const float left = longest - static_cast<float>(samples_);
-    force *= std::clamp(left * dt_ / static_cast<float>(kLetGo), 0.0f, 1.0f);
+    if (!held_) // a hand that isn't there lets go: a throw touches only so long
+        force *= std::clamp(left * dt_ / static_cast<float>(kLetGo), 0.0f, 1.0f);
 
     speed_ -= force * inverseMass_ * dt_;
+    if (held_) {
+        // The hand: the stick's weight and the push into the head, the swing about the fulcrum
+        // (the head's surface at rest is 0), and the grip holding the swing back.
+        speed_ += (fall_ - spring_ * place_ - damping_ * speed_) * dt_;
+        // Dragged, a loose stick lying on the head catches on it and hops.
+        if (depth > 0.0f && hop_ > 0.0f && random() < hop_)
+            speed_ = std::min(speed_, -hopSpeed_ * (0.5f + 0.5f * random()));
+    } else if (lifting_ && speed_ > -kLiftSpeed) {
+        speed_ += (-kLiftSpeed - speed_) * std::min(1.0f, dt_ / static_cast<float>(kLetGo));
+    }
     place_ += speed_ * dt_;
-    ++samples_;
-    if (left <= 0.0f || (depth < -kLeft && speed_ < 0.0f))
+    samples_ = std::min(samples_ + 1, 1 << 30);
+    onHead_ = depth > 0.0f;
+    highest_ = std::max(highest_, -depth);
+    ++pushSamples_;
+    if (onHead_)
+        ++onSamples_;
+    if (!held_ && (left <= 0.0f || (depth < -kLeft && speed_ < 0.0f)))
         touching_ = false;
     return force;
 }
@@ -797,6 +874,7 @@ void Scraper::settingsChanged(const Context& c) noexcept {
     position_ = setting(param::scraper::Position);
     width_ = setting(param::scraper::Width);
     follow_ = static_cast<float>(1.0 - std::exp(-1.0 / (kDragSeconds * c.sampleRate)));
+    touchFollow_ = static_cast<float>(1.0 - std::exp(-1.0 / (kLiftSeconds * c.sampleRate)));
     // Hardness: the knocks are low-passed at 400 Hz (soft) .. 18 kHz (hard).
     const double nyquist = 0.5 * c.sampleRate;
     const double cutoff = std::min(400.0 * std::pow(45.0, setting(param::scraper::Hardness)), 0.9 * nyquist);
@@ -820,7 +898,8 @@ void Scraper::process(const Context& c) noexcept {
     sound[1] = slip_; // output 1: Slip
     slip_.fill(0.0f);
     const float level = setting(param::scraper::Level);
-    const bool grips = setting(param::scraper::Grip) > 0.0f;
+    const bool grips = setting(param::scraper::Stickiness) > 0.0f;
+    const float touch = 1.0f - setting(param::scraper::Lift);
     const float target = level > 0.0f || grips ? setting(param::scraper::Drag) : 0.0f;
     const float grain = setting(param::scraper::Grain);
     const float ridges = setting(param::scraper::Ridges);
@@ -832,6 +911,8 @@ void Scraper::process(const Context& c) noexcept {
     for (std::size_t i = 0; i < static_cast<std::size_t>(c.frames); ++i) {
         drag_ += follow_ * (target - drag_);
         drags_[i] = drag_;
+        touch_ += touchFollow_ * (touch - touch_);
+        on_[i] = touch_;
         float knock = 0.0f;
         if (drag_ > kStill) {
             moving = true;
@@ -851,7 +932,7 @@ void Scraper::process(const Context& c) noexcept {
         const float out = low2_ - dcIn_ + dcKeep_ * dcOut_;
         dcIn_ = low2_;
         dcOut_ = out;
-        force_[i] = out;
+        force_[i] = out * touch_; // lifted off the surface, the grit doesn't reach it
         moving = moving || std::abs(out) > 1e-7f;
     }
     if (!moving) {
@@ -865,8 +946,8 @@ void Scraper::process(const Context& c) noexcept {
 float Scraper::push(int frame, float free, float compliance) noexcept {
     const auto i = static_cast<std::size_t>(frame);
     float force = force_[i];
-    if (setting(param::scraper::Grip) > 0.0f && drags_[i] > kStill) {
-        const float f = friction(drags_[i], free, compliance);
+    if (setting(param::scraper::Stickiness) > 0.0f && drags_[i] > kStill) {
+        const float f = friction(drags_[i], on_[i], free, compliance);
         slip_[i] = f;
         force += f;
     }
@@ -875,7 +956,11 @@ float Scraper::push(int frame, float free, float compliance) noexcept {
 
 // The friction this sample, pushing the surface: the spring's pull while the tip holds, the
 // sliding friction while it slips.
-float Scraper::friction(float drag, float free, float /*compliance*/) noexcept {
+float Scraper::friction(float drag, float on, float free, float /*compliance*/) noexcept {
+    if (on < kOff) { // lifted off: it starts afresh when it touches again
+        fresh_ = true;
+        return 0.0f;
+    }
     if (fresh_) {
         fresh_ = false;
         lastFree_ = free;
@@ -886,7 +971,7 @@ float Scraper::friction(float drag, float free, float /*compliance*/) noexcept {
     lastFree_ = free;
     // Pressing as firmly as it drags: what it holds fades in and out with the drag, so the surface
     // isn't let go of with a jolt when the finger stops.
-    const float hold = kHold * setting(param::scraper::Grip) * std::sqrt(drag);
+    const float hold = kHold * setting(param::scraper::Stickiness) * std::sqrt(drag) * on;
     const float finger = kDragSpeed * drag;
     if (stuck_) {
         // The tip moves with the surface (`free` already has the earlier pushes in it); the finger

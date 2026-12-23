@@ -39,6 +39,21 @@ hi-hat's top cymbal rocking onto the bottom one is such a circle.
 * **Striker** is a small weight thrown at the surface. The push between the two is calculated sample by sample, so a
   harder striker or a faster strike gives a shorter contact and a brighter sound. `Edge` makes strikes harder and
   narrower away from the centre, as a hand does.
+
+  **Stick bounce.** With `Hand` at 1 (down near the head: the Finger's `Down` output is linked there, 1 while a finger
+  is on the strip) the striker is a stick in a hand. Its tip swings about the fulcrum, pulled into the head by its own
+  weight and the hand, so after a strike it falls back and hits again, slower each time and quicker, like a dropped
+  ball, until it lies on the head. Nothing sets how long: it comes from the strike's `Speed` (a harder hit bounces
+  back higher and goes on longer), the head and `Damping` (each landing takes energy out), and:
+  `Grip` (0 = loose: it swings freely and bounces on, 1 = tight: the swing is held back and it doesn't bounce; 0.6 on
+  the stick instruments: a hit with the finger left down bounces a couple of times) and `Press` (link Pressure here:
+  pressing is the fulcrum coming nearer the head, so the bounces get shorter and faster, a buzz, and the stick is
+  pressed into the head when it settles). Lifting the finger lifts the hand (`Hand` 0): the stick is carried away and
+  stops. A finger landing without a strike lays the stick on the head, quietly. `Drag` (link Scrape Amount here):
+  dragged, a loose stick catches on the head and hops along it; a firm one stays down and scrapes. The `Lift` output
+  is how much of the time the stick is off the head; linked to its Scraper's `Lift`, the stick scrapes only while it
+  touches. `Height` is how high its tip is, in metres. At `Hand` 0 (the hand drums, tablas, tambourines, marimba,
+  which don't link it) the striker is thrown once and flies off, as before.
 * **Muting Hand** takes energy out of the modes that move where it lies. A finger on a spot that a mode doesn't move
   leaves that mode ringing.
 * **Tension** raises the pitch while the skin swings widely, so hard strikes start sharp and settle.
@@ -125,14 +140,16 @@ hi-hat's top cymbal rocking onto the bottom one is such a circle.
   with the speed. As it moves, the modes that move where it is are pushed: at the centre of a skin only the round ones,
   off-centre others too. That is grit.
 
-  `Grip` is the other way to scrape: stick-slip, a wet thumb or a bow (0: none, it slides smoothly). The fingertip is
+  `Stickiness` is the other way to scrape: stick-slip, a wet thumb or a bow (0: none, it slides smoothly). The fingertip is
   springy (`Hardness`: soft as a thumb .. hard as a stick) and is dragged along. While it sticks, its spring stretches
-  and pulls the surface with it, until the pull is more than the friction holds (more `Grip`, or pressing harder, holds
+  and pulls the surface with it, until the pull is more than the friction holds (more `Stickiness`, or pressing harder, holds
   more); then it slips, rubbing less the faster it slides, and sticks again when it has caught up. Each slip is a
   jerk on the body. A soft tip slips 10-20 times a second (a tambourine's thumb roll), a medium one 40-60, a hard one
   hundreds; the faster the drag, the quicker. On a bar or a skin the slips lock onto one of its modes and it sings or
-  squeals at that pitch, like a bowed marimba bar. `Level` is only the grit: at `Level` 0 and some `Grip` there is
+  squeals at that pitch, like a bowed marimba bar. `Level` is only the grit: at `Level` 0 and some `Stickiness` there is
   stick-slip only. The force of the slips is also the `Slip` sound output (newtons), to shake something else with.
+  `Lift` (0 = on the surface .. 1 = off it) takes the grit and the friction away: a stick's `Lift` output is linked
+  here. (Files saved when `Stickiness` was called `Grip` still load.)
 * **Force Input** is for the electronic mallet: `Engine::process()` takes a force signal in newtons per pad.
 * A pad has one instrument that keeps ringing, and new strikes add to it.
 
@@ -148,9 +165,9 @@ corrected to what they would have been. Only the hardness that `Edge` gave the s
 | Marimba | One note per pad; F3 + strip sets it |
 | Tabla dayan | Na: strike near the end of the strip with a finger resting halfway. Tin: strike the open skin with a finger resting. Tun: strike the middle, nothing resting |
 | Tabla bayan | Low and booming. Press the pad after striking to bend the pitch up (up to 7 semitones); a flat slap with the hand left down is Ke. Dragging the heel of the hand across it rubs it and bends the pitch up too (about 3 semitones at the fastest: the link from Scrape Amount to Head Pitch; set it to 0 for no bend) |
-| Rock kick | 22", a pillow inside, a port in the front head: a short, punchy low thump (about 55 Hz) and a beater click. The strip is where the beater lands: bottom = dead centre, top = towards the rim (the pillow lies there, so it changes little). Press the pad to bury the beater: the harder, the shorter |
+| Rock kick | 22", a pillow inside, a port in the front head: a short, punchy low thump (about 55 Hz) and a beater click. The strip is where the beater lands: bottom = dead centre, top = towards the rim (the pillow lies there, so it changes little). Press the pad to bury the beater: the harder, the shorter. With the finger left down the beater may bounce back off the head (Striker `Grip` 0.7: a relaxed foot is lower) |
 | Jazz kick | 18", open, both heads whole: higher (about 80 Hz), tonal, rings on through the front head. Off-centre brings out the head's overtones; pressing buries the beater and chokes it |
-| Snare | Stick on the top skin, wires buzzing underneath. Brighter towards the rim. Drag a finger over it for a brush sweep: a fine hiss, and the wires answer it |
+| Snare | Stick on the top skin, wires buzzing underneath. Brighter towards the rim. Drag a finger over it for a brush sweep: a fine hiss, and the wires answer it. Leave the finger down after a hit and the stick bounces a couple of times (Striker `Grip` lower for more, a buzz when the pad is pressed); lift it for a clean stroke |
 | Tambourine, Tambourine Double | 10", a skin, one or two rows of brass jingles. Move the pad side to side to shake it: gently does nothing, the faster, the more the jingles crash. Strike it to hit it: low on the strip in the middle (the skin's thump, few jingles), high by the rim (bright, more jingle). Press the pad to choke the jingles. Drag a finger over it for a thumb roll: the thumb sticks and slips, and each slip shakes the jingles (the link from the Scraper's Slip to the Jingles) |
 | Headless Tambourine, Headless Double | A plastic ring with a handle and steel jingles (brighter, ringing longer). The same playing; a hit knocks the frame |
 | Thin Crash, Medium Crash | (Tone Level on the first edit page, as on the hi-hat.) 16" thin (quick, darker, shorter) and 18" medium (brighter, louder, a longer wash). The strip runs from the bell (the bottom) to the edge (the top). The bell is a clear, darker ping that rings on (a small Cymbal of its own, struck by a second stick that only strikes hard near the bottom of the strip); out on the bow, a ping with some wash; at the edge the stick's shoulder catches it, harder and wider, and the full crash blooms. Press the pad to grab it: lightly, fingertips on the bow dull it; harder, the hand moves out and grabs the edge and chokes it, the bell too, and stops it rocking. A hit rocks it on its stand (Swing), more at the edge: the wash swells and fades as it leans towards you and away. Dragged: the stick's tip over the grooves |
@@ -159,7 +176,7 @@ corrected to what they would have been. Only the hardness that `Edge` gave the s
 Every instrument scrapes when a finger is dragged over it; the others quietly: the dayan (smooth patch, rougher
 skin), the tambourines (a thumb on the skin; a fingernail on the headless ones' plastic ring), the marimba (smooth
 rosewood) and the kicks (a felt beater, hardly anything). Each one's Scraper `Level` sets how much. Most also stick
-and slip a little (`Grip`): the marimba most (a bar that sings at its own pitch when dragged slowly), the bayan, the
+and slip a little (`Stickiness`): the marimba most (a bar that sings at its own pitch when dragged slowly), the bayan, the
 hand drum and the headless tambourines' ring less, the dayan, hi-hat and crashes a touch; the snare and kicks not at all.
 
 These are calculated, not copied from recordings: change them by ear.
@@ -172,7 +189,9 @@ These are calculated, not copied from recordings: change them by ear.
   in pad control mode also records its pitch, or its value of the chosen setting as control 20 (`kLevelControl`). The
   pedal is control 21 (`kPedalControl`, how far the finger lifts the foot); like the resting hand it stays put between
   notes, and let go (0) the foot drops back. So does a scrape, controls
-  22 and 23 (`kScrapeControl`, `kScrapePositionControl`), as it needs no strike.
+  22 and 23 (`kScrapeControl`, `kScrapePositionControl`), as it needs no strike, and a finger on the strip above the
+  pedal, control 24 (`kFingerDownControl`: the hand down near the head, for the stick bounce; not sent while note
+  repeat is on).
 * **Scraping.** Any finger on the strip, striking or resting, that is dragged fast enough scrapes the pad; the fastest
   one counts (`DrumMachine::updateScrape`). `ScrapeTracker` measures each finger's speed from the positions the strip
   reports: a finger lying still wanders a little, so movements under 0.4 % of the strip don't count; slower than 0.3

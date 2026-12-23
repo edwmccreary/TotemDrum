@@ -12,6 +12,7 @@ add_executable(totem_tests
     test_scrape.cpp
     test_sequencer.cpp
     test_spsc_queue.cpp
+    test_stick_bounce.cpp
     test_synth.cpp
     test_touch_pads.cpp
     test_transport.cpp

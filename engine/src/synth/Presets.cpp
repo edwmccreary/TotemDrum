@@ -27,14 +27,14 @@ struct Builder {
     // What dragging a finger over this instrument's surface is like (see param::scraper).
     struct Scraping {
         float level, grain, hardness, width, ridges = 0.0f;
-        float grip = 0.0f; // stick-slip
+        float stickiness = 0.0f; // stick-slip
     };
     // A Scrape node, for links, and a Scraper on `body` that it drags. Returns the Scrape node; the
     // Scraper is the next one.
     std::uint16_t scrape(std::uint16_t body, const Scraping& s, float x = 0.3f, float y = 0.95f) {
         const auto finger = add(NodeType::Scrape, 0.05f, 1.0f);
         const auto scraper = add(NodeType::Scraper, x, y);
-        patch.set(scraper, param::scraper::Grip, s.grip);
+        patch.set(scraper, param::scraper::Stickiness, s.stickiness);
         patch.set(scraper, param::scraper::Position, 0.0f); // all of it comes from the finger
         patch.set(scraper, param::scraper::Level, s.level);
         patch.set(scraper, param::scraper::Grain, s.grain);
@@ -46,7 +46,25 @@ struct Builder {
         link(scraper, 0, body);
         return finger;
     }
+
+    // A stick (or beater) in a hand that stays down near the head while a finger is on the strip:
+    // there it bounces (see param::striker), pressing the pad pushes it down, and dragged it hops
+    // along with a loose grip and scrapes with a firm one. `scrape` is what scrape() returned: the
+    // stick's Scraper scrapes only while the stick touches.
+    void stickInHand(std::uint16_t stick, float grip, std::uint16_t finger, std::uint16_t pressure, std::uint16_t scrape) {
+        patch.set(stick, param::striker::Grip, grip);
+        link(finger, 2, stick, param::striker::Hand);
+        link(pressure, 0, stick, param::striker::Press);
+        link(scrape, 0, stick, param::striker::Drag);
+        link(stick, 1, scrape + 1, param::scraper::Lift);
+    }
 };
+
+// How firmly the stick instruments hold their sticks: 0.6 lets a hit with the finger left down
+// bounce a couple of times, quickly dying away, and dragged it stays down and scrapes; lower for
+// more bounce (and hops when dragged), higher for a dead stroke.
+constexpr float kStickGrip = 0.6f;
+constexpr float kBeaterGrip = 0.7f; // a foot on a pedal: a little firmer
 
 } // namespace
 
@@ -102,7 +120,7 @@ SynthPatch makeHandDrum() {
     b.link(shell, 0, output, 0, 2.0f);
     b.link(slap, 0, output, 0, 0.7f);
     // A fingertip on goatskin; dragged slowly, a moist thumb catches and moans.
-    b.scrape(head, {.level = 0.5f, .grain = 1200.0f, .hardness = 0.4f, .width = 0.05f, .grip = 0.3f});
+    b.scrape(head, {.level = 0.5f, .grain = 1200.0f, .hardness = 0.4f, .width = 0.05f, .stickiness = 0.3f});
     return p;
 }
 
@@ -160,7 +178,7 @@ SynthPatch makeTablaDayan() {
     b.link(side, 0, head, param::body::Decay, 0.3f);
     b.link(head, 0, output);
     b.link(click, 0, output, 0, 0.25f);
-    b.scrape(head, {.level = 0.35f, .grain = 1800.0f, .hardness = 0.45f, .width = 0.03f, .grip = 0.15f});
+    b.scrape(head, {.level = 0.35f, .grain = 1800.0f, .hardness = 0.45f, .width = 0.03f, .stickiness = 0.15f});
     return p;
 }
 
@@ -222,7 +240,7 @@ SynthPatch makeTablaBayan() {
     b.link(slap, 0, output, 0, 0.3f);
     // The heel of the hand slid across the skin presses it and bends the pitch up, as the
     // player's gliding Ghe does: about 3 semitones at the fastest (set the link to 0 for none).
-    const auto heel = b.scrape(head, {.level = 0.35f, .grain = 1000.0f, .hardness = 0.35f, .width = 0.1f, .grip = 0.4f});
+    const auto heel = b.scrape(head, {.level = 0.35f, .grain = 1000.0f, .hardness = 0.35f, .width = 0.1f, .stickiness = 0.4f});
     b.link(heel, 0, head, param::body::Pitch, 0.047f);
     return p;
 }
@@ -235,6 +253,7 @@ SynthPatch makeSnare() {
     const auto strike = b.add(NodeType::Strike, 0.05f, 0.1f);
     const auto finger = b.add(NodeType::Finger, 0.05f, 0.3f);
     const auto resting = b.add(NodeType::RestingHand, 0.05f, 0.5f);
+    const auto pressure = b.add(NodeType::Pressure, 0.05f, 0.65f);
     const auto side = b.add(NodeType::Side, 0.05f, 0.8f);
     const auto stick = b.add(NodeType::Striker, 0.3f, 0.2f);
     const auto hand = b.add(NodeType::MutingHand, 0.3f, 0.5f);
@@ -279,7 +298,8 @@ SynthPatch makeSnare() {
     b.link(shell, 0, output, 0, 1.0f);
     b.link(wires, 0, output, 0, 1.5f);
     // A brush swept over the coated head: a fine hiss, and the wires answer it.
-    b.scrape(head, {.level = 0.7f, .grain = 4000.0f, .hardness = 0.75f, .width = 0.08f});
+    const auto brush = b.scrape(head, {.level = 0.7f, .grain = 4000.0f, .hardness = 0.75f, .width = 0.08f});
+    b.stickInHand(stick, kStickGrip, finger, pressure, brush);
     return p;
 }
 
@@ -375,7 +395,9 @@ SynthPatch makeKick(const KickSize& k) {
     b.link(shell, 0, output, 0, k.shellLevel);
     b.link(front, 0, output, 0, k.frontLevel);
     b.link(click, 0, output, 0, k.clickLevel);
-    b.scrape(head, {.level = 0.15f, .grain = 600.0f, .hardness = 0.2f, .width = 0.18f}); // the felt, dragged: hardly anything
+    const auto felt = b.scrape(head, {.level = 0.15f, .grain = 600.0f, .hardness = 0.2f, .width = 0.18f}); // the felt, dragged: hardly anything
+    // The foot staying on the pedal: a relaxed one lets the beater bounce, pressing buries it.
+    b.stickInHand(beater, kBeaterGrip, finger, pressure, felt);
     return p;
 }
 } // namespace
@@ -478,9 +500,9 @@ SynthPatch makeTambourine(const TambourineKind& k) {
     // The thumb roll: a thumb pushed over the skin sticks and slips, and every slip jerks the frame,
     // so the jingles keep rattling. Headless: a fingernail over the moulded plastic ring, coarser,
     // a little ridged, catching less.
-    const auto thumb = k.head ? b.scrape(body, {.level = 0.4f, .grain = 1500.0f, .hardness = 0.0f, .width = 0.05f, .grip = 0.6f})
+    const auto thumb = k.head ? b.scrape(body, {.level = 0.4f, .grain = 1500.0f, .hardness = 0.0f, .width = 0.05f, .stickiness = 0.6f})
                               : b.scrape(body, {.level = 0.3f, .grain = 800.0f, .hardness = 0.7f, .width = 0.03f, .ridges = 0.3f,
-                                                .grip = 0.2f});
+                                                .stickiness = 0.2f});
     b.link(static_cast<std::uint16_t>(thumb + 1), 1, jingles); // the Scraper's Slip shakes the frame
     return p;
 }
@@ -535,6 +557,7 @@ SynthPatch makeHiHat() {
     const auto pedal = b.add(NodeType::Pedal, 0.05f, 0.7f);
     const auto side = b.add(NodeType::Side, 0.05f, 0.9f);
     const auto stick = b.add(NodeType::Striker, 0.3f, 0.2f);
+    const auto pressure = b.add(NodeType::Pressure, 0.05f, 0.6f);
     const auto hand = b.add(NodeType::MutingHand, 0.3f, 0.45f);
     const auto bottom = b.add(NodeType::Stop, 0.3f, 0.7f);
     const auto top = b.add(NodeType::Cymbal, 0.55f, 0.4f);
@@ -610,7 +633,8 @@ SynthPatch makeHiHat() {
     b.link(swing, 2, bottom, param::stop::Tilt);   // ...and how far its rim comes down on it
     b.link(sizzle, 0, output, 0, 0.0075f); // the clash is in newtons; as quiet as the cymbal is made
     // The stick's tip dragged over the lathed grooves: a metallic zip that rises with the speed.
-    b.scrape(top, {.level = 0.5f, .grain = 2500.0f, .hardness = 0.85f, .width = 0.02f, .ridges = 0.6f, .grip = 0.2f});
+    const auto tip = b.scrape(top, {.level = 0.5f, .grain = 2500.0f, .hardness = 0.85f, .width = 0.02f, .ridges = 0.6f, .stickiness = 0.2f});
+    b.stickInHand(stick, kStickGrip, finger, pressure, tip);
     return p;
 }
 
@@ -731,7 +755,13 @@ SynthPatch makeCrash(const CrashKind& k) {
     b.link(swing, 0, output);
     b.link(cymbal, 1, tone); // low: it hardly swells with the swing
     // The stick's tip over the lathed grooves, as on the hi-hat, but a bigger, thinner cymbal.
-    b.scrape(cymbal, {.level = 0.5f, .grain = 2000.0f, .hardness = 0.85f, .width = 0.02f, .ridges = 0.6f, .grip = 0.2f});
+    const auto tip = b.scrape(cymbal, {.level = 0.5f, .grain = 2000.0f, .hardness = 0.85f, .width = 0.02f, .ridges = 0.6f, .stickiness = 0.2f});
+    b.stickInHand(stick, kStickGrip, finger, pressure, tip);
+    // The bell's stick is the same stick: it bounces with it.
+    p.set(bellStick, param::striker::Grip, kStickGrip);
+    b.link(finger, 2, bellStick, param::striker::Hand);
+    b.link(pressure, 0, bellStick, param::striker::Press);
+    b.link(tip, 0, bellStick, param::striker::Drag);
     return p;
 }
 } // namespace
@@ -790,7 +820,7 @@ SynthPatch makeMarimba() {
     b.link(bar, 1, tube);
     b.link(tube, 0, output, 0, 0.12f);
     // Smooth rosewood: hardly any grit, but a gripping finger (or a bow) sets it singing.
-    b.scrape(bar, {.level = 0.2f, .grain = 700.0f, .hardness = 0.5f, .width = 0.03f, .grip = 0.5f});
+    b.scrape(bar, {.level = 0.2f, .grain = 700.0f, .hardness = 0.5f, .width = 0.03f, .stickiness = 0.5f});
     return p;
 }
 

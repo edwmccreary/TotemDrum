@@ -87,6 +87,13 @@ Json patchLinks(const SynthPatch& patch) {
     return links;
 }
 
+// A setting's name in files saved before it was renamed, or nullptr.
+const char* oldName(NodeType type, const std::string& name) {
+    if (type == NodeType::Scraper && name == "Stickiness")
+        return "Grip";
+    return nullptr;
+}
+
 bool readPatch(const Json& j, SynthPatch& patch, std::string& error) {
     const Json& nodes = j.contains("nodes") ? j["nodes"] : Json::array();
     for (const Json& n : nodes) {
@@ -116,7 +123,9 @@ bool readPatch(const Json& j, SynthPatch& patch, std::string& error) {
         const Json& settings = n.contains("settings") ? n["settings"] : Json::object();
         for (std::size_t p = 0; p < info.params.size(); ++p) {
             const ParamInfo& param = info.params[p];
-            node.params[p] = param.toNormalised(settings.value(param.name, param.initial)); // a missing one: as new
+            const char* old = oldName(node.type, param.name);
+            const std::string name = old != nullptr && !settings.contains(param.name) ? old : param.name;
+            node.params[p] = param.toNormalised(settings.value(name, param.initial)); // a missing one: as new
         }
         patch.nodes.push_back(node);
     }
@@ -146,7 +155,11 @@ bool readPatch(const Json& j, SynthPatch& patch, std::string& error) {
             const NodeInfo& target = nodeInfo(to->type);
             const std::string setting = l.value("setting", std::string());
             std::size_t p = 0;
-            while (p < target.params.size() && setting != target.params[p].name)
+            auto named = [&](std::size_t i) {
+                const char* old = oldName(to->type, target.params[i].name);
+                return setting == target.params[i].name || (old != nullptr && setting == old);
+            };
+            while (p < target.params.size() && !named(p))
                 ++p;
             if (p == target.params.size()) {
                 error = std::string(target.name) + " has no setting \"" + setting + "\"";

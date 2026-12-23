@@ -411,7 +411,7 @@ void Engine::liveControl(int pad, int control, float value) noexcept {
         return;
     // 0 means "not set" to the sequencer, so the lowest value is just above it.
     const float lowest = control == kHandAmountControl || control == kLevelControl || control == kPedalControl ||
-                                 control == kScrapeControl
+                                 control == kScrapeControl || control == kFingerDownControl
                              ? 0.0f
                          : control == kReleaseTimeControl                       ? 0.01f
                                                                                 : 0.001f;
@@ -484,7 +484,7 @@ void Engine::closeRecordedNotes() noexcept {
 void Engine::closeRecordedHands() noexcept {
     if (!sequencerPlaying())
         return;
-    for (const int control : {kHandAmountControl, kPedalControl, kScrapeControl}) {
+    for (const int control : {kHandAmountControl, kPedalControl, kScrapeControl, kFingerDownControl}) {
         const auto i = static_cast<std::size_t>(
             std::find(std::begin(kPadControls), std::end(kPadControls), control) - std::begin(kPadControls));
         for (int pad = 0; pad < kNumPads; ++pad)

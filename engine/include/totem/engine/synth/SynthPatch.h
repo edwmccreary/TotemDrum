@@ -25,7 +25,7 @@ namespace totem {
 // from the block before (kBlock samples, a third of a millisecond). A hi-hat's top cymbal rocking
 // onto the bottom one is such a circle: Stop -> Cymbal -> Swing -> (its Drop) -> Stop.
 
-inline constexpr int kMaxPatchNodes = 16;
+inline constexpr int kMaxPatchNodes = 24;
 inline constexpr int kMaxPatchLinks = 48;
 // Room for each node's settings, kept fixed so the audio thread never allocates; the edit pages
 // show any number of them, 8 to a page.
@@ -147,7 +147,25 @@ bool isControlLink(const SynthPatch& patch, const PatchLink& link) noexcept;
 namespace param {
 namespace lfo { enum { Rate }; }
 namespace envelope { enum { Attack, Decay }; }
-namespace striker { enum { Hardness, Weight, Position, Width, Damping, Speed, Edge }; }
+// Striker: a hand, stick or mallet thrown at the body.
+//   Hardness, Weight, Position, Width, Damping, Speed, Edge: the strike itself
+// A stick held loosely bounces off the head, falls back and hits it again, as long as the hand stays
+// down near the head; lifted, it is carried away and stops. The bounces come from the strike: a
+// faster one bounces back higher and goes on longer; each one takes energy out (the head, Damping,
+// the grip), so they come quicker and softer until the stick lies on the head.
+//   Grip   0 = held loosely: it swings freely between the fingers and bounces on .. 1 = held tight:
+//          the swing is held back, it hardly leaves the head, and dragged it scrapes
+//   Hand   0 = lifted (the stick leaves the head after the strike, as a plain throw) .. 1 = down
+//          near the head (link the Finger's Down here). Down, the stick rests on the head even
+//          without a strike, so it can be dragged
+//   Press  how hard the hand pushes down, as if the fulcrum came nearer the head: shorter, faster
+//          bounces (a buzz), pressed further into the head when it settles (link Pressure here)
+//   Drag   dragged over the head (link the Scrape node's Amount here): a loosely held stick catches
+//          on the surface and hops along it; held tight it stays down and scrapes
+// Its Lift output is how much of the time the stick is off the head, 0 = lying on it .. 1 = away
+// (link it to a Scraper's Lift, so the stick only scrapes while it touches); its Height output how
+// high its tip is off the head, in metres (for drawing).
+namespace striker { enum { Hardness, Weight, Position, Width, Damping, Speed, Edge, Grip, Hand, Press, Drag }; }
 namespace hand { enum { Position, Amount, Width }; }
 namespace force { enum { Strength, Position, Width }; }
 // Stop: the bottom cymbal of a hi-hat (see the Stop node).
@@ -185,11 +203,13 @@ namespace pedal { enum { Zone, Drop }; }
 //   Hardness  how sharp each knock is: soft and dull .. hard and bright
 //   Width     of the touching part: a wide one can't excite waves narrower than itself
 //   Ridges    0 = grit at random, 1 = evenly spaced ridges (a pitched zip, as on a lathed cymbal)
-//   Grip      0 = it slides smoothly (grit only); higher, it sticks to the surface, drags it along
+//   Stickiness  0 = it slides smoothly (grit only); higher, it sticks to the surface, drags it along
 //             until it pulls back, slips, and sticks again: at the body's own pitch, a moan, a squeal,
 //             the held tone of a bow. Its Slip output is the friction force in newtons (one block
 //             late): linked to Jingles, the slips shake them (a tambourine's thumb roll)
-namespace scraper { enum { Drag, Position, Level, Grain, Hardness, Width, Ridges, Grip }; }
+//   Lift      0 = on the surface .. 1 = off it: no grit, no friction (link a Striker's Lift here: a
+//             stick bouncing along scrapes only while it touches)
+namespace scraper { enum { Drag, Position, Level, Grain, Hardness, Width, Ridges, Stickiness, Lift }; }
 namespace body { enum { Pitch, Decay, HighDamping, Weight, Centre, Overtones, Tension, Glide }; } // Head, Bar, Cymbal
 // A Cymbal's own settings after the shared five. Both make a hard hit less bell-like (experiments):
 //   Cascade   energy leaks from the low modes into the high ones as noise, the faster the harder it rings

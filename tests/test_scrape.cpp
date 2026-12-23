@@ -54,6 +54,7 @@ struct Player {
     }
     // Dragged steadily at `scrape`, at `position`: the sound once it has settled.
     Signal scrape(float scrape, float position, double seconds = 0.5) {
+        params.controls.fingerDown = 1.0f; // the finger is on the strip: a stick lies on the head
         params.controls.scrape = scrape;
         params.controls.scrapePosition = position;
         render(0.05);
@@ -98,14 +99,14 @@ std::uint16_t scraperOf(const SynthPatch& patch) {
 
 // Without stick-slip: the grit alone.
 SynthPatch gritOnly(SynthPatch patch) {
-    patch.set(scraperOf(patch), param::scraper::Grip, 0.0f);
+    patch.set(scraperOf(patch), param::scraper::Stickiness, 0.0f);
     return patch;
 }
 
 // Without grit: the stick-slip alone.
 SynthPatch slipOnly(SynthPatch patch, float grip = 1.0f) {
     patch.set(scraperOf(patch), param::scraper::Level, 0.0f);
-    patch.set(scraperOf(patch), param::scraper::Grip, grip);
+    patch.set(scraperOf(patch), param::scraper::Stickiness, grip);
     return patch;
 }
 
@@ -243,10 +244,19 @@ TEST_CASE("Scraping: a finger dragged over a hand drum makes a sound, without a 
 }
 
 TEST_CASE("Scraping: Level 0 is silent, and other instruments can be set not to scrape at all") {
+    // Without its grit and without the stick hopping when dragged (its Drag link), a drag sounds
+    // just as a finger lying still does.
     SynthPatch patch = makeSnare();
     patch.set(scraperOf(patch), param::scraper::Level, 0.0f);
-    Player player(patch);
-    CHECK(rms(player.scrape(1.0f, 0.5f)) == 0.0);
+    const PatchNode* stick = patch.findType(NodeType::Striker);
+    REQUIRE(stick != nullptr);
+    std::erase_if(patch.links, [&](const PatchLink& l) { return l.to == stick->id && l.toParam == param::striker::Drag; });
+    Player dragged(patch), still(patch);
+    const Signal a = dragged.scrape(1.0f, 0.5f), b = still.scrape(0.0f, 0.5f);
+    double difference = 0.0;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        difference = std::max(difference, std::abs(static_cast<double>(a[i]) - b[i]));
+    CHECK(difference == 0.0);
 }
 
 TEST_CASE("Scraping: where it scrapes decides which modes ring") {
@@ -332,10 +342,10 @@ TEST_CASE("Scraping: the bayan's pitch bends up with the drag, unless its link i
     CHECK(pitchWhileScraped(straight) == doctest::Approx(98.0f).epsilon(0.001));
 }
 
-TEST_CASE("Stick-slip: Grip 0 slides smoothly, Grip makes a finger catch and slip") {
+TEST_CASE("Stick-slip: Stickiness 0 slides smoothly, Stickiness makes a finger catch and slip") {
     const Signal smooth = Player(slipOnly(makeHandDrum(), 0.0f)).scrape(0.6f, 0.7f);
     const Signal catching = Player(slipOnly(makeHandDrum(), 1.0f)).scrape(0.6f, 0.7f);
-    MESSAGE("hand drum dragged, no grit: Grip 0 ", rms(smooth), ", Grip 1 ", rms(catching), ", mean ", mean(catching));
+    MESSAGE("hand drum dragged, no grit: Stickiness 0 ", rms(smooth), ", Stickiness 1 ", rms(catching), ", mean ", mean(catching));
     CHECK(rms(smooth) == 0.0);
     CHECK(rms(catching) > 1e-3);
     CHECK(std::abs(mean(catching)) < 0.02 * rms(catching)); // dragging the skin aside is no sound
@@ -412,10 +422,12 @@ TEST_CASE("Scraping: the engine wakes a pad that is scraped, and lets it sleep w
     };
     send(cmd::setPadProgram(0, program.get()));
     CHECK(loudest(100) == 0.0f);
+    send(cmd::padControl(0, kFingerDownControl, 1.0f)); // the finger on the strip lays the stick on the head
     send(cmd::padControl(0, kScrapePositionControl, 0.6f));
     send(cmd::padControl(0, kScrapeControl, 0.8f));
     CHECK(loudest(200) > 1e-4f);
     send(cmd::padControl(0, kScrapeControl, 0.0f));
+    send(cmd::padControl(0, kFingerDownControl, 0.0f));
     loudest(2000);
     CHECK(loudest(10) == 0.0f);
 }
@@ -432,6 +444,7 @@ TEST_CASE("Drum machine: a finger dragged along a strip scrapes, one lying still
     machine.update();
     CHECK(pad.touches[0].down);
     CHECK(pad.scrape == 0.0f);
+    CHECK(pad.fingerDown); // the hand is down near the head: a stick lies there
 
     // Dragged up the strip, about 0.03 every 10 ms (the sleeps may be longer): it scrapes.
     float position = 0.3f;
@@ -450,4 +463,10 @@ TEST_CASE("Drum machine: a finger dragged along a strip scrapes, one lying still
     std::this_thread::sleep_for(ScrapeTracker::kHold + ScrapeTracker::kFade + 20ms);
     machine.update();
     CHECK(pad.scrape == 0.0f);
+    CHECK(pad.fingerDown);
+
+    // Lifted off the strip: the hand lifts.
+    surface.setStrip(1, {});
+    machine.update();
+    CHECK_FALSE(pad.fingerDown);
 }

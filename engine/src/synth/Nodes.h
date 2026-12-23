@@ -276,26 +276,53 @@ private:
     std::array<float, 2> steadyIn_{}, steadyOut_{};
 };
 
+// A hand, stick or mallet thrown at the body (see param::striker). Lifted, it is a weight thrown
+// once: it touches, is pushed back, and flies off. With the Hand down it is a stick in a hand held
+// near the head: its tip swings about the fulcrum as a weight on a spring (kLooseRate a second, up
+// to kPressedRate with Press: the fulcrum nearer the head), pulled into the head by its own weight
+// and the hand's push (kFall, kPush), and held back by the grip (damping from kLoosest to
+// kTightest). So after the strike it falls back, hits again a little slower, and so on,
+// quicker and softer each time, until it lies on the head. Down without a strike it is laid on the
+// head, at rest. Lifting the hand carries it away.
 class Striker final : public Toucher {
 public:
+    static constexpr float kLooseRate = 3.0f;    // Hz the stick swings at about the fulcrum...
+    static constexpr float kPressedRate = 25.0f; // ...and pressed all the way (Press 1)
+    static constexpr float kFall = 20.0f;        // m/s^2 its weight (and the hand's) pulls the tip into the head
+    static constexpr float kPush = 150.0f;       // more, pressed all the way
+    static constexpr float kLoosest = 1.0f;      // 1/s the grip damps the swing: grip 0...
+    static constexpr float kTightest = 1000.0f;  // ...and grip 1
+    static constexpr float kHopRate = 100.0f;    // catches a second, lying on the head, dragged fast
+    static constexpr float kHopSpeed = 0.6f;     // m/s a catch throws a loose stick up, dragged fast
+    static constexpr float kLiftSpeed = 0.5f;    // m/s the hand carries it away when lifted
+    static constexpr float kStillSpeed = 0.02f;  // m/s: lying on the head, it moves no faster
+
     using Toucher::Toucher;
     void silence() noexcept override;
     void adopt(const Node& old) noexcept override;
     bool touching() const noexcept override { return touching_; }
+    bool sounding() const noexcept override;
     float push(int frame, float free, float compliance) noexcept override;
-    bool followsPosition() const noexcept override { return false; }
+    // Off the head, its place can move freely: nothing is pushed there until it lands again.
+    bool followsPosition() const noexcept override { return touching_ && !onHead_; }
     bool takeStrikeStart() noexcept override { return std::exchange(started_, false); }
 
 protected:
     void settingsChanged(const Context& c) noexcept override;
     float edge() const noexcept; // -0.5 at the centre .. 0.5 at the edge, times the Edge setting
     void trigger(float velocity, const Context& c) noexcept override;
-    void process(const Context&) noexcept override {}
+    void process(const Context& c) noexcept override;
 
 private:
+    void prepareContact(float speed) noexcept; // stiffness and loss for a strike at `speed`
+    float random() noexcept;                   // 0..1
+
     bool touching_ = false;
     bool started_ = false; // the body hasn't seen this strike yet
     bool first_ = false;   // no push calculated yet
+    bool held_ = false;    // the hand is down near the head
+    bool onHead_ = false;  // touching the head in the last sample
+    bool lifting_ = false; // the hand has lifted and is carrying it away
     float place_ = 0.0f;   // of the striker, positive = into the body
     float speed_ = 0.0f;
     float lastFree_ = 0.0f;
@@ -304,6 +331,17 @@ private:
     float inverseMass_ = 0.0f;
     float dt_ = 1.0f / 48000.0f;
     int samples_ = 0; // since the strike
+    // The hand (see the class comment), per second: the swing's pull and damping, and the steady
+    // pull into the head.
+    float spring_ = 0.0f; // 1/s^2
+    float damping_ = 0.0f; // 1/s
+    float fall_ = 0.0f;   // m/s^2
+    float hop_ = 0.0f;    // chance of a catch per sample, lying on the head
+    float hopSpeed_ = 0.0f;
+    int onSamples_ = 0;   // on the head in this block, for Lift
+    int pushSamples_ = 0; // samples pushed in this block
+    float highest_ = 0.0f; // m above the head, the most in this block
+    std::uint32_t random_ = 0x2545F491u;
 };
 
 class MutingHand final : public Toucher {
@@ -396,10 +434,10 @@ private:
 // rises with the speed.
 // The knocks don't depend on how the surface moves, so they are worked out before the body runs.
 //
-// Grip: stick-slip. The tip of the finger (or stick) is a small weight on a spring, as stiff as
+// Stickiness: stick-slip. The tip of the finger (or stick) is a small weight on a spring, as stiff as
 // Hardness says (a soft thumb .. a stick), dragged along at kDragSpeed. While the friction holds,
 // the tip stays on the surface and the spring stretches, pulling the surface along; once the pull
-// is more than the friction can hold (kHold at Grip 1), the tip slips. Sliding, the friction is
+// is more than the friction can hold (kHold at Stickiness 1), the tip slips. Sliding, the friction is
 // weaker the faster it goes (kSliding of what it holds, halfway there at kSlipSpeed), so the tip
 // shoots forward until it comes to rest on the surface again, and sticks. Over and over: a
 // stutter (a soft thumb dragged slowly: a tambourine's thumb roll), a squeak (faster, or harder),
@@ -408,7 +446,7 @@ private:
 class Scraper final : public Toucher {
 public:
     static constexpr float kForce = 1.0f;      // N (rms) at Level 1, dragged as fast as it goes
-    static constexpr float kHold = 3.0f;       // N the friction holds at most, Grip 1, the fastest drag
+    static constexpr float kHold = 3.0f;       // N the friction holds at most, Stickiness 1, the fastest drag
     static constexpr float kDragSpeed = 0.3f;  // m/s, the fastest drag
     static constexpr float kSliding = 0.4f;    // friction sliding fast / holding
     static constexpr float kSlipSpeed = 0.05f; // m/s
@@ -417,12 +455,14 @@ public:
     static constexpr float kHardTip = 30000.0f; // ...and at 1 (a stick)
     static constexpr float kStill = 1e-4f;     // Drag below this: not moving
     static constexpr double kDragSeconds = 0.008; // a change of Drag is followed this smoothly
+    static constexpr double kLiftSeconds = 0.0003; // and of Lift (a bouncing stick), this quickly
+    static constexpr float kOff = 0.01f;          // touching less than this: off the surface
 
     using Toucher::Toucher;
     void silence() noexcept override;
     void adopt(const Node& old) noexcept override;
     bool sounding() const noexcept override { return drag_ > kStill || setting(param::scraper::Drag) > kStill; }
-    bool holds() const noexcept override { return setting(param::scraper::Grip) > 0.0f; }
+    bool holds() const noexcept override { return setting(param::scraper::Stickiness) > 0.0f; }
     bool touching() const noexcept override { return touching_; }
     float push(int frame, float free, float compliance) noexcept override;
 
@@ -433,10 +473,11 @@ protected:
 private:
     float nextSpacing() noexcept; // until the next grain, in average spacings
     float random() noexcept;      // -1..1
-    float friction(float drag, float free, float compliance) noexcept;
+    float friction(float drag, float on, float free, float compliance) noexcept; // on: 1 - Lift
 
     std::array<float, kBlock> force_{}; // N, this block's knocks
     std::array<float, kBlock> drags_{}; // Drag, sample by sample
+    std::array<float, kBlock> on_{};    // 1 - Lift, sample by sample: how much it touches
     std::array<float, kBlock> slip_{};  // N, the friction while the body runs: Slip in the next block
     float lastFree_ = 0.0f;
     bool fresh_ = true;    // no friction since it last stopped
@@ -447,6 +488,8 @@ private:
     bool touching_ = false;
     float drag_ = 0.0f;     // Drag, followed smoothly
     float follow_ = 0.0f;   // share of the way per sample
+    float touch_ = 1.0f;    // 1 - Lift, followed quickly
+    float touchFollow_ = 1.0f;
     float phase_ = 0.0f;    // of the way to the next grain
     float spacing_ = 1.0f;  // that way, in average spacings
     float sharp_ = 1.0f;    // the knocks' low-pass, per sample (from Hardness)

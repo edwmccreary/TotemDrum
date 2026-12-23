@@ -12,10 +12,14 @@ constexpr bool kLinear = false;
 constexpr bool kWhole = true;
 
 constexpr OutputInfo kStrikeOut[] = {{"Hit", PortKind::Trigger}, {"Velocity", PortKind::Control}};
-constexpr OutputInfo kFingerOut[] = {{"Position", PortKind::Control}, {"Size", PortKind::Control}};
+// Down: 1 while a finger is on the playing part of the strip (not the pedal), 0 when none is.
+constexpr OutputInfo kFingerOut[] = {{"Position", PortKind::Control}, {"Size", PortKind::Control}, {"Down", PortKind::Control}};
 constexpr OutputInfo kRestingOut[] = {{"Position", PortKind::Control}, {"Amount", PortKind::Control}};
 constexpr OutputInfo kValueOut[] = {{"Value", PortKind::Control}};
 constexpr OutputInfo kContactOut[] = {{"Contact", PortKind::Contact}};
+// Lift: how much of the time it is off the head, 0..1. Height: how high its tip is off the head, in
+// metres (for drawing; linked, a setting moves by that much of its range: very little).
+constexpr OutputInfo kStrikerOut[] = {{"Contact", PortKind::Contact}, {"Lift", PortKind::Control}, {"Height", PortKind::Control}};
 constexpr OutputInfo kSoundOut[] = {{"Sound", PortKind::Sound}};
 constexpr OutputInfo kHeadOut[] = {{"Sound", PortKind::Sound}, {"Air", PortKind::Sound}};
 // A cymbal's Tone is its low modes (below 8 times its pitch), which ring as notes; Sound is the rest:
@@ -38,7 +42,11 @@ constexpr ParamInfo kStrikerParams[] = {{"Hardness", "", 0.0f, 1.0f, 0.4f, kLine
                                         {"Width", "", 0.0f, 0.6f, 0.1f, kLinear},
                                         {"Damping", "", 0.0f, 1.0f, 0.4f, kLinear},
                                         {"Speed", "m/s", 0.5f, 10.0f, 4.0f, kLog},
-                                        {"Edge", "", 0.0f, 1.0f, 0.0f, kLinear}}; // harder and narrower away from the centre
+                                        {"Edge", "", 0.0f, 1.0f, 0.0f, kLinear}, // harder and narrower away from the centre
+                                        {"Grip", "", 0.0f, 1.0f, 0.5f, kLinear},
+                                        {"Hand", "", 0.0f, 1.0f, 0.0f, kLinear, kWhole}, // 0 lifted, 1 down near the head
+                                        {"Press", "", 0.0f, 1.0f, 0.0f, kLinear},
+                                        {"Drag", "", 0.0f, 1.0f, 0.0f, kLinear}};
 constexpr ParamInfo kHandParams[] = {{"Position", "", 0.0f, 1.0f, 0.5f, kLinear},
                                      {"Amount", "", 0.0f, 1.0f, 0.0f, kLinear},
                                      {"Width", "", 0.0f, 0.6f, 0.15f, kLinear}};
@@ -64,7 +72,8 @@ constexpr ParamInfo kScraperParams[] = {{"Drag", "", 0.0f, 1.0f, 0.0f, kLinear},
                                         {"Hardness", "", 0.0f, 1.0f, 0.5f, kLinear},
                                         {"Width", "", 0.0f, 0.6f, 0.05f, kLinear},
                                         {"Ridges", "", 0.0f, 1.0f, 0.0f, kLinear},
-                                        {"Grip", "", 0.0f, 1.0f, 0.0f, kLinear}};
+                                        {"Stickiness", "", 0.0f, 1.0f, 0.0f, kLinear},
+                                        {"Lift", "", 0.0f, 1.0f, 0.0f, kLinear}};
 constexpr ParamInfo kHeadParams[] = {{"Pitch", "Hz", 30.0f, 1200.0f, 110.0f, kLog},
                                      {"Decay", "s", 0.05f, 20.0f, 1.0f, kLog},
                                      {"High damping", "", 0.0f, 1.0f, 0.5f, kLinear},
@@ -136,7 +145,7 @@ const NodeInfo kNodes[] = {
     {"Random", {}, kValueOut},
     {"LFO", kLfoParams, kValueOut},
     {"Envelope", kEnvelopeParams, kValueOut, true},
-    {"Striker", kStrikerParams, kContactOut, true},
+    {"Striker", kStrikerParams, kStrikerOut, true},
     {"Muting Hand", kHandParams, kContactOut},
     {"Force Input", kForceParams, kContactOut},
     {"Stop", kStopParams, kStopOut},

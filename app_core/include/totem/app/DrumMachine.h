@@ -61,6 +61,7 @@ struct TouchPadState {
     float pedalLift = 0.0f;      // a finger on the pedal part of the strip lifting the foot: 0 = none .. 1 = at the top
     float scrape = 0.0f;         // a finger dragged along the strip: how much it scrapes, 0 = none
     float scrapePosition = 0.0f; // where, 0 = not sent yet
+    bool fingerDown = false;     // a finger on the playing part of the strip: the hand is near the head
     std::chrono::steady_clock::time_point struckAt{};
 };
 
